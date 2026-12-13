@@ -55,18 +55,7 @@ In this example:
 
 ## Signature Scheme
 
-To ensure data integrity and authenticity, the M3tering Protocol employs the Ed25519 digital signature scheme. This scheme is a well-regarded cryptographic method known for its high performance and strong security guarantees. Each payload is signed by the meter’s private key, which, in conjunction with the associated public key, ensures that data can be verified and trusted by external systems or entities receiving it.
-
-* **Simplicity**: Ed25519 is simpler and easier to implement than ECDSA, which is a considerable benefit for IoT devices with limited resources.
-* **Performance**: Ed25519 provides faster signature generation and verification, which is crucial for IoT devices operating in real-time environments. The reduced computational load can lead to significant power savings and memory efficiency, which can significantly improve the overall performance of our devices and the M3tering Protocol as a whole.
-* **Compatibility**: While secp256k1 is widely used in the blockchain space, curve25519 is gaining traction due to its compatibility with various platforms and libraries. This compatibility simplifies integration efforts and ensures a seamless experience for developers working with our devices.
-* **Compact Signatures**: Ed25519 generates smaller signature sizes, which is crucial for IoT devices with constrained data transmission capabilities. The efficiency gains could lead to reduced transmission times and enhanced device responsiveness.
-* **Long-term Viability**: It's designed with long-term security in mind, making it a reliable choice for the future.
-
-{% hint style="info" %}
-you can learn more about ED25519 and other comparable schemes [here](https://soatok.blog/2022/05/19/guidance-for-choosing-an-elliptic-curve-signature-algorithm-in-2022/)\
-The blog also provides a rational for our adoption of the ED25519 signature scheme.
-{% endhint %}
+V1 uses Ed25519 signatures over the serialized data string. The public key and signature are carried in Base64, so verification requires decoding those fields and preserving the original signed data bytes. Reformatting the JSON numbers or changing whitespace within the signed string changes the preimage. V2 retains Ed25519 and replaces that preimage with a fixed-width binary encoding. [RFC 8032, Ed25519](https://www.rfc-editor.org/rfc/rfc8032#section-5.1) · [RFC 4648, Base64](https://www.rfc-editor.org/rfc/rfc4648#section-4) · [V2 signed actions](../v2.0/data-payload-format.md)
 
 ## Verification
 

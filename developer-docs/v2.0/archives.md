@@ -1,19 +1,31 @@
 ---
-description: How clients preserve original signed readings and make missing actions recoverable.
+description: Availability of original signed evidence, redundant retention and historical verification.
 ---
 
 # Archives and recovery
 
-A Rollup can tell a cooperative that its meter reached 8,400 Wh at nonce 100. It cannot give an auditor the signed bytes for reading 73. A proof lets a contract use a verified total without requiring every reader to store every action. An archive serves the different need of someone who wants to retrieve those actions later.
+V1 uses Arweave’s interaction log as an input to SmartWeave evaluation. V2 publishes the data required to read or reconstruct **committed account state** on Ethereum. The individual device signatures and per-action mWh increments remain offchain. Validating a transition, reading the resulting state and recovering its original evidence are distinct operations. [V1 state evaluation](../v1.0/state-evaluation-smartweave.md) · [V2 commitment format](state-evaluation-rollup.md)
 
-## Each client chooses what to preserve
+| Material | What it supports |
+| --- | --- |
+| Rollup storage at a specified block | Direct access to account and nonce on the chosen branch |
+| Ordered update events, including fork genesis where applicable | Reconstruction of committed words and batch boundaries |
+| Original signed actions, meter identifiers and historical keys | Signature revalidation, exact mWh reconstruction and audit of individual readings |
 
-A client can keep a local copy, publish to **Arweave**, pin to **IPFS**, write to **EthStorage**, upload to **Ethereum Swarm (EthSwarm)**, or use several destinations in parallel. Archival is opt-in at the client. A gateway can, for example, pin a signed batch to IPFS and submit the same batch to Arweave while delivering it to provers over gossip. Failure of an archive write need not delay proving or a write to another archive. None of these providers is a prerequisite for a valid Rollup commitment.
+## Retention policy
 
-Useful redundancy means that another party can *find and retrieve* a copy after the original publisher goes offline. Keep the signed action bytes and the meter ID needed to look up their context. Share a way to locate copies by meter and nonce range, such as a published index of batch references. Store enough context to identify the relevant Rollup and key history. An archive receipt or content identifier alone gives a new participant little help discovering which readings are available. On IPFS, continued availability also depends on someone retaining or pinning the content. [IPFS persistence and pinning](https://docs.ipfs.tech/concepts/persistence/)
+Each client chooses zero, one or several archive targets. Arweave, IPFS, EthStorage, Ethereum Swarm (EthSwarm) and local storage are independent options. A client can replicate to several concurrently with live publication. An archive receipt is outside the Rollup’s transition statement. Losing an archive can compromise historical auditability or recovery of an unproved nonce while previously committed state remains readable on Ethereum.
 
-## Recover a missing reading
+```text
+                                      +--> Arweave
+                                      +--> IPFS pins
+signed action set --> client policy --+--> EthStorage
+                                      +--> Ethereum Swarm
+                                      +--> local retention
 
-Suppose a prover has nonce 101 and 103. It can fetch the batch containing 102 from any available copy, extract the original action and verify the signature against the key applicable on its chosen branch. A mislabeled or altered record cannot fill the gap merely because an archive served it. Once the sequence is complete the prover can submit it under the usual rules. For a retrospective audit after a key rotation, check the key in effect at the historical commitment.
+(meter ID, nonce range) --> index --> copy reference --> signed bytes
+```
 
-Settling a reading can end a publisher’s retry obligation on its chosen branch. How long to preserve it for an audit, an independent prover or a future fork is a separate choice. Publicly archiving identifiable readings can also expose a household’s consumption pattern. A participant can retain evidence privately or share it with selected auditors while still making the verified total available onchain.
+A recoverable archive needs both retained bytes and a discoverable index. A client can publish a mapping from meter and nonce range to content references, with branch and key-history context for verification. The metadata is an untrusted retrieval aid. Verifiers check the returned bytes against the enrolled key for the relevant transition. A key rotation makes the latest key alone insufficient for retrospective verification. Content addressing authenticates retrieved content against its identifier. Continued availability depends on the storage arrangement, including pinning for IPFS. [IPFS persistence](https://docs.ipfs.tech/concepts/persistence/)
+
+A signature proves authorship of a candidate action. Matching it to a particular historical commitment also requires the prior state, accepted nonce range and batch boundaries. The ordinary statement binds the changed state and used keys. It contains no per-action archive root. Where different signed inputs produce the same public transition, it cannot distinguish which copy or witness the prover used. Public replication also exposes the underlying consumption series to archive readers. Retention and disclosure policy belong to the client.

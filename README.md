@@ -37,4 +37,4 @@ One measurement would only describe an event. A sequence of measurements describ
 
 The ambition is to provide a minimal, open primitive from which different energy infrastructures can be assembled: locally, incrementally, and according to the needs of the people who depend on them.
 
-Openness also matters when participants disagree or a service goes offline. A cooperative can publish the same signed reading to several networks, keep its own archive and have an independent prover count it. It can choose which Rollup its agreements follow through an ENS name it controls. Other cooperatives can make those decisions for themselves. [Explore the v2 protocol architecture](developer-docs/v2.0/README.md)
+M3tering aims to be the **cryptographic world meter**, a common source of authenticated energy accounts that applications can read on the cryptographic world computer, Ethereum. V1 established device-signed metering and replayable agreement state. V2 makes the verified meter account a native input to contract execution and leaves branch selection to each application. [V2 protocol architecture](developer-docs/v2.0/README.md)
