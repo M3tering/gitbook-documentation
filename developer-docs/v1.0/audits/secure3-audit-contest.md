@@ -1,5 +1,5 @@
 ---
-description: The current codebase for the M3tering protocol has been audited by Secure3,
+description: Historical Secure3 contest and report for the earlier protocol implementation.
 cover: ../../../.gitbook/assets/GAxnTqLXUAAWaRq.jpg
 coverY: -39.1768826619965
 ---

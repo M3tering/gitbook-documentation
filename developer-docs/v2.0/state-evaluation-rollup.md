@@ -1,69 +1,57 @@
 ---
-description: A Verifiable Computation Layer for Meter Data
+description: How signed energy increments become contract-readable accounts and nonces.
 icon: terminal
-cover: >-
-  ../../.gitbook/assets/bafybeig7vgexhnre4doaqowyrhppq4mxrmy5h2kteaur73jakskhx7gcaq.png
+cover: ../../.gitbook/assets/bafybeig7vgexhnre4doaqowyrhppq4mxrmy5h2kteaur73jakskhx7gcaq.png
 coverY: 293.97326058923727
 ---
 
 # State Evaluation (Rollup)
 
-The M3tering Protocol introduces a specialized, high-throughput system for aggregating vast amounts of time-series data from smart meters and making it verifiably available to on-chain applications. At its core, the system functions as an **Application-Specific** [**Rollup**](https://ethereum.org/en/developers/docs/scaling/zk-rollups/), leveraging the power of zero-knowledge proofs to execute complex computations off-chain while inheriting the full security and data availability guarantees of the Ethereum mainnet.&#x20;
+## From readings to watt-hours
 
-The primary challenge this system addresses is the impracticality of processing high-frequency Internet of Things (IoT) data directly on a Layer 1 blockchain. A smart meter might report energy consumption every minute, and a network of thousands of such meters would generate an overwhelming volume of transactions, leading to prohibitive gas costs and network congestion. Our solution is to aggregate this data off-chain and then periodically commit a succinct, cryptographically secured proof of the new global state to Ethereum. This allows smart contracts—for applications like prepaid energy billing, tokenized carbon credits, or renewable energy certificates—to access trustworthy, up-to-date energy consumption data without bearing the cost of processing every individual data point.
+For each meter, the SP1 guest starts with the stored account and nonce. It counts consecutive, correctly signed actions under the registered key. If the stored nonce is 9 and the queue holds 10 and 12, action 10 can advance the state. Action 12 waits for 11. Other meters can continue.
 
-## Aggregation and Proving (off-chain)&#x20;
+For one meter in one commit, the new account is `oldWh + floor(sum(accepted_mWh) / 1000)`. The new nonce is the last accepted nonce. For example, two 600 mWh readings in the **same commit** add 1 Wh and advance the nonce twice. In **separate commits** they each add 0 Wh. Fractional Wh are discarded at each commit. The guest enforces the account and nonce bounds before packing the result. [Accounting implementation and tests](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/lib/src/accounting.rs)
 
-An integral part of our rollup’s trust model is a formally verified cryptographic pipeline built using [**SP1** (Succinct Prover 1)](https://docs.succinct.xyz/docs/sp1/introduction), a high-performance zero-knowledge virtual machine (ZKVM) developed by Succinct Labs. SP1 enables arbitrary Rust programs to be executed in a provable environment and verified succinctly on-chain using a zk-SNARK proof system. This approach allows the M3tering Protocol to compress high-volume smart meter computations into compact proofs that can be validated on Ethereum at low cost. The meter aggregation logic is written in such a Rust program and compiled down to SP1 bytecode that targets [**SP1 Groth16 proofs**](https://docs.succinct.xyz/docs/sp1/generating-proofs/proof-types#groth16-recommended). Provers are stateless and ephemeral: they reconstruct all necessary state from Ethereum (via state blobs and MPT proofs) and does not need to maintain any historical data. This architecture makes proving accessible to any participant without requiring persistent infrastructure or privileged roles.
+The proof establishes that the accepted readings were signed under the registered key and counted according to these rules. Meter calibration, physical installation and the relationship between the device and the measured circuit remain properties of the installation.
 
-<figure><img src="../../.gitbook/assets/1000340511.png" alt="      +------------------------------------------------------------------------------+       |                                                                              |       |                        Ethereum Blockchain (L1)                              |       |                                                                              |       |  +-----------------+                                +----------------------+ |       |  | SSTORE2         |                                | Verifier &#x26; Deployer  | |       |  | (State Blobs)   |                                | Contract             | |       |  +-----------------+                                +----------------------+ |       |                                                                              |       +-------^-----------------|----------------------------------------^-----------+               | 1. Read Last    |                                        | 4. Write New State               |    State Blobs  |                                        |    &#x26; Proof               |                 |                                        | +-------------+-----------------v----------------------------------------+---------------+ |                                                                                        | |                               Off-Chain Prover Node                                    | |                                 (Stateless Client)                                     | |                                                                                        | |  2. Get Pending Txs                                  +-----------------------------+   | |     from P2P Network                                 |                             |   | |  --------------------------------------------------> |   SP1 Proving Environment   |   | |                                                      |                             |   | |  3. Compute New State                                |  - Verify Signatures (MPT)  |   | |     &#x26; Generate Proof                                 |  - Verify Nonces            |   | |  <-------------------------------------------------- |  - Aggregate Energy         |   | |                                                      |  - Generate Groth16 Proof   |   | |                                                      +-----------------------------+   | |                                                                                        | +----------------------------------------------------------------------------------------+"><figcaption><p>Shows how the state transition lifecycle and how the prover can operate statelessly, relying entirely on the Ethereum world state</p></figcaption></figure>
+## Read native contract storage
 
-A prover begins its work by gathering a set of inputs. These inputs are the foundation upon which the new state will be verifiably built. They include the last known state bobs for both nonces and energy, a recent Ethereum blockhash to act as a trust anchor, a collection of unprocessed meter data transactions, and cryptographic proofs of the meters' public keys.
+Most applications need only `account(uint64 id) → uint40` and `nonce(uint64 id) → uint24`. Both are view calls. One storage word holds four meters. To decode it yourself, compute the slot as `id / 4` using integer division and the lane as `id % 4`. Lane zero occupies the least significant 64 bits. Within a lane the low 40 bits hold cumulative Wh and the high 24 bits hold the nonce.
 
-The prover fetches the bytecode of the latest nonce and energy `SSTORE2` contracts directly from Ethereum. These blobs represent the starting point for the new computation. The prover then selects a recent block from the Ethereum chain, typically one within the last 256 blocks, and retrieves its blockhash. This blockhash is critical, as it corresponds to a specific, immutable state of the Ethereum world computer. It is against this state that all public key validations will be performed.
+```solidity
+interface IMeterWords {
+    function wordCount() external view returns (uint256);
+    function words(uint256 slot) external view returns (uint256);
+}
 
-With the state anchor established, the prover uses the `eth_getProof` JSON-RPC method. This powerful function allows the prover to request a [Merkle-Patricia Trie (MPT)](https://ethereum.org/en/developers/docs/data-structures-and-encoding/patricia-merkle-trie/) proof for a specific piece of data within Ethereum's state. For each meter with pending transaction it intends to process, the prover fetches an MPT proof that demonstrates the value of the meter's public key as stored in the m3ter NFT contract at the checkpoint block. This mechanism ensures the prover is using the authentic, on-chain registered public keys for signature verification.
+function readMeter(IMeterWords rollup, uint64 id) view
+    returns (uint40 wh, uint24 lastNonce)
+{
+    uint256 slot = id / 4;
+    if (slot >= rollup.wordCount()) return (0, 0);
+    uint64 lane = uint64(rollup.words(slot) >> (64 * uint256(id % 4)));
+    return (uint40(lane), uint24(lane >> 40));
+}
+```
 
-<figure><img src="../../.gitbook/assets/output-onlinetools (2).png" alt="+--------------------------+ | Checkpoint Block         | | (Block Number: N)        | | Blockhash: 0xabc...      | +-------------|------------+               |               v +-------------|------------+ | State Root Hash          |  <-- Contained in the block header +-------------|------------+               | (Path determined by m3ter contract address)               v +-------------|------------+ | Account Trie Node        | | (for m3ter NFT Contract) | +-------------|------------+               |               v +-------------|------------+ | Storage Root Hash        |  <-- Root of the contract&#x27;s storage +-------------|------------+               | (Path determined by storage slot of the meter&#x27;s tokenId)               v +-------------|------------+ | Storage Slot Value       | | Public Key: 0x123...     |  <-- The proven public key +--------------------------+"><figcaption><p>Illustrates how <code>eth_getProof</code> provides a verifiable link from a known blockhash down to a specific storage slot containing a meter's public key</p></figcaption></figure>
+For example, IDs 32–35 share slot 8. ID 33 uses bits 64–127. The generated `words(slot)` getter reverts outside the array. Inside its logical length an unwritten slot reads as zero. `wordCount()` returns the array length, including gaps. Each meter can hold up to 1,099,511,627,775 Wh and nonce 16,777,215.
 
-Once all inputs are gathered, the SP1 program executes its core logic. It iterates through the list of unseen data transactions. For each transaction, it performs two critical checks. First, it verifies the [ED25519](https://www.google.com/search?q=https://en.wikipedia.org/wiki/EdDSA%23Ed25519) signature of the transaction using the public key whose authenticity was just confirmed via the MPT proof. Second, it checks the transaction's nonce, ensuring it is exactly one greater than the last known nonce for that meter from the input blob. This sequential nonce prevents replay attacks and guarantees that each transaction is processed exactly once.
+## What a commitment verifies
 
-If a transaction passes both validations, its energy consumption value is added to the meter's cumulative total, and its nonce is incremented. After processing all valid transactions in the batch, the prover constructs the `new_nonce_blob` and `new_energy_blob`. These are formed by concatenating the updated 6-byte values for each meter, indexed by their `tokenId`.
+`commitState(bytes updates, bytes proof)` takes one **36-byte record per changed slot**, ordered by strictly increasing slot number. Each record is a 4-byte big-endian uint32 slot followed by the full 32-byte big-endian replacement word. A record for slot 8 begins with `00000008`. Unchanged lanes in that word retain their previous values.
 
-Finally, the SP1 program generates a Groth16 zk-SNARK proof of this entire computation. The proof cryptographically attests that the new state blobs were correctly derived from the initial state blobs according to the rules of the protocol. The program's output consists of the proof itself and a set of public outputs that the proof commits to. These public outputs are the keccak256 hashes of the initial and new state blobs, along with the checkpoint blockhash, which are essential for on-chain verification.
+The ordinary proof’s public value is one 32-byte Keccak-256 digest. The chain ID occupies 32 bytes and the destination Rollup address occupies 20. Each record then contributes 100 bytes to the hashed transcript, in this order:
 
-{% embed url="https://github.com/m3tering/prover" %}
+```text
+chainId || rollupAddress ||
+    (slot[4] || oldWord[32] || newWord[32] || usedKeysHash[32]) ...
+```
 
-## Verification and State Update (on-chain)
+For each slot, `usedKeysHash` hashes four 32-byte entries in lane order. A changed lane contributes its registered key and an unchanged lane contributes 32 zero bytes. The contract obtains the old words and keys from its own storage. The guest checks the meter signatures and accounting. Changing a used key or the starting word invalidates a proof prepared against the earlier values. Batches that touch disjoint slots can remain valid independently. Ordinary updates need no historical block header or trie witness. [Guest transition](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/lib/src/transition.rs) · [Rollup implementation](https://github.com/M3tering/Rollup/blob/ac57e17cddc86ccc70a3246bcdcd63db6c49a733/src/Rollup.sol)
 
-With the proof and new state blobs in hand, the prover submits a transaction to the M3tering rollup contract on Ethereum. This transaction includes the proof, committed state blobs, and the anchor block number. The rollup contract first uses the `BLOCKHASH` opcode to retrieve the blockhash for the specified anchor block number. It then passes this retrieved blockhash, along with the other public outputs and the proof, to the SP1 Groth16 verifier. If the verifier confirms the proof's validity, the rollup contract proceeds to deploy the new nonce and energy blobs.
+## Index state changes
 
-These blobs are simple, contiguous blocks of data. Each meter is allocated a 6-byte slice within the blob, indexed by its `tokenId`. For a meter with `tokenId = i`, its nonce can be read from `bytes 6*i` to `6*(i+1)-1` of the nonce blob. The aggregated state of all meters is stored on-chain using the [SSTORE2](https://www.google.com/search?q=https://github.com/solidstate-network/solidstate-solidity/blob/master/contracts/utils/SSTORE2.sol) pattern. This technique stores data in the bytecode of a deployed contract, offering significant gas savings for writing and reading large, static data blobs compared to traditional `SSTORE` operations. This structure is highly efficient for on-chain parsing but imposes a hard limit on the system's capacity. Due to the Ethereum contract code size limit of 24kb ([EIP-170](https://eip.tools/170)), the maximum indexable byte is `0x6000`. This translates to a maximum `tokenId` of `0x1000`, limiting the system to 4096 meters per rollup instance. Two separate contracts are maintained for each state update: one for meter **nonces** (to prevent replay attacks) and one for their **cumulative energy sums**.
+A successful call emits `StateCommitted(bytes updates)` containing the exact records from calldata. An indexer splits the bytes every 36 bytes and overwrites each indicated word. Follow logs from the chosen contract in chain order and account for reorganizations. Failed verification reverts the entire transaction, including provisional storage writes. Applications can read current state immediately after a successful transaction; consumers that require finality should read at a finalized block.
 
-The deployment uses `CREATE2` for deterministic addressing. The unique salt for the deployment is the `chain length`—the sequential number of this state update since the genesis. This elegant mechanism ensures that the address of each historical state blob can be easily recomputed, allowing applications to "time-travel" and query the system's state at any point in its history simply by knowing the update number.
-
-The raw transaction data processed in the batch is also posted to Ethereum's Proto-Danksharding blob sidecar for cost-effective, short-term data availability, and simultaneously archived to long-term storage solutions like Arweave or Filecoin for permanent verifiability.
-
-{% embed url="https://github.com/m3tering/rollup" %}
-
-## Other Components
-
-**M3ter Tokens (ERC721)**
-
-Introduced on page [m3ters.md](../m3ters.md "mention"), The M3ter contract serves as both a digital registry of asset ownership and a keystore for smart meter identities. Specifically, each token maintains a 32-byte Ed25519 public key, mapped in contract storage to it's tokenId, which is used to verify the authenticity of data transmissions sent by the corresponding physical meter. Beyond identity binding, the NFT's metadata can also link to external attributes describing the physical asset—such as location, capacity, certification, or grid integration—via attestations published using the Ethereum Attestation Service (EAS). These attestations provide a decentralized way to associate rich contextual data with the M3ter NFT while maintaining compatibility with Ethereum's trust mode
-
-{% embed url="https://github.com/m3tering/m3ter" %}
-
-#### **Peer-to-Peer Network**
-
-Nodes running the off-chain client software form a p2p network using protocols like [Waku](https://waku.org/) or [Streamr](https://streamr.network/). This network is used to gossip and share pending meter data transactions before they are aggregated into a proof.
-
-{% embed url="https://github.com/m3tering/console" %}
-
-### Fork Mechanism
-
-Forking manifests as a deliberate migration to a new smart contract verifier, preserving historical integrity while enabling protocol evolution. This mechanism allows possibly contentious upgrades like modifications to data formats, proof systems, or validation rules to be implemented without centralized upgrade controls, but instead relying on social consensus among participants to adopt changes. At its core, a fork begins with the deployment of a fresh rollup verifier contract on Ethereum. This new contract is initialized not from scratch but by inheriting a genesis state derived from a specific checkpoint in the prior contract's history. This provides a verifiable chain of zk proofs that attest to the correct computation of all state transitions up to the fork point while ensuring that the new contract can provably continue from a validated snapshot without rewriting history. Once deployed, the new verifier operates independently, accepting submissions of fresh zk-proofs for ongoing data batches.&#x20;
-
-New proofs extend the chain, but does not force a ecosystem-wide transition like upgradable smart contracts would. It instead, would allows for multiple parallel verifier contracts to exist and applications, such as DeFi integrations, payment processors, or user interfaces, then decide autonomously which contract to recognize as their source of truth. This choice could be guided by community governance, economic incentives, or rough consensus within the M3tering ecosystem. For instance, if a bug is discovered in the verifier logic or a scaling enhancement is proposed, developers can launch the updated contract, and rally support for adoption. Over time, network effects typically consolidate around a single canonical chain, but the design accommodates experimentation and recovery from disputes.
-
-Developers using or integrating with the M3tering protocol V2 should have this in mide and make provision for some fork choice mechanism in their applications. Likewise app users should also monitor community channels for any proposed forks, as adoption decisions directly influence application behavior and data trustworthiness.
+The event supplies aggregate meter state. It contains no individual signatures, per-reading timestamps or counterparty information. Retain the signed actions separately if an application needs that history. [Contract interface](https://github.com/M3tering/Rollup/blob/ac57e17cddc86ccc70a3246bcdcd63db6c49a733/src/interfaces/IRollup.sol)

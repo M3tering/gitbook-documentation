@@ -1,4 +1,5 @@
 ---
+description: Read verified meter accounts on Ethereum Sepolia and follow a signed reading to settlement.
 icon: code-merge
 cover: ../../.gitbook/assets/monzov2-OG.png
 coverY: -67.4265339626058
@@ -6,24 +7,31 @@ coverY: -67.4265339626058
 
 # V2.0 (Current)
 
-The M3tering 2.0 (V2) represents the next evolution of decentralized energy metering and market infrastructure. Building on the learnings of the genesis version and the foundational principles of secure, verifiable metering for peer-to-peer energy service markets, V2 introduces a suite of enhancements designed to meet the demands of broader protocol adoption and cross-chain deployments. It introduces a redesigned meter payload format, a trustless state evaluation engine powered by zk-rollup, and enhanced cross‑chain interoperability.
+A meter signs the energy measured since its previous reading. A prover checks consecutive readings and submits a proof to an Ethereum contract called the Rollup. Once Ethereum accepts the update, another contract on the same chain can read the meter’s cumulative watt-hours and its last accepted nonce. A billing application supplies its own tariff, payer and settlement rules.
 
-This documentation is intended for protocol integrators, application developers, infrastructure operators, and energy service providers. It outlines the core architectural changes in V2, details new on‑chain and off‑chain components, and provides guidance for deploying and interacting with the M3tering protocol.
+## Read a meter on Sepolia
 
-By integrating seamlessly with Ethereum Mainnet and a broad spectrum of Layer 2 environments—such as Base, Arbitrum, Optimism, Celo, and UniChain—M3tering 2.0 delivers a unified framework for decentralized energy applications.
+The documented deployment is on **Ethereum Sepolia, chain ID 11155111**. Pin both the chain ID and the Rollup address in your application. Two Rollups on the same chain can have different histories and registered keys. A contract on another chain needs a separately authenticated way to obtain this state.
 
-## **Key Features**
+| Sepolia contract | Address |
+| --- | --- |
+| Rollup and meter-key registry | `0x9a9ED9b9A9BEC10d1B5E41b1873E78d19501D5Fa` |
+| M3ter ERC-721, used to check token ownership | `0x2c0008b6ea87802fc729A8f34B534F9D90d7Ac53` |
+| SP1 proof verifier gateway | `0x397A5f7f3dBd538f23DE225B51f532c34448dA9B` |
 
-&#x20;**M3ter Rollup, Ethereum Mainnet and L2 Integration** \
-In V2, all meter state is now committed to Ethereum using succinct zero knowledge proofs, which ensures that applications and smart contracts across Ethereum L1 and L2s can access a single, canonical source of truth. Through trustless interoperability primitives like [CCIP Read (ERC-3668)](https://eip.tools/eip/3668), [L1SLOAD (RIP-7728)](https://eip.tools/rip/7728), and [Crosschain Tokens (ERC-7802)](https://eip.tools/eip/7802), developers can build cross-chain more powerful apps that interoperate across layer-1 and layer-2 environments—unlocking use cases that were previously infeasible onchain. By coming home to Ethereum Mainnet for ultimate security, and integrating  and a broad spectrum of Layer 2 environments—such as Base, Arbitrum, Optimism, Celo, and UniChain—V2 delivers a unified framework for decentralized energy applications.
+With Foundry and a Sepolia RPC, read meter 7 with two unsigned calls. To compare several readings at the same instant, pass the same block number to each call via `--block`.
 
-**Compact and Extensible Meter Payloads**\
-A redesigned payload format uses tightly packed byte arrays—4 bytes for nonce, 4 bytes for energy reading, and 64 bytes for signature—with optional extension slots (voltage, device ID, geolocation) to future-proof data capture without bloating transaction size.
+```sh
+ROLLUP=0x9a9ED9b9A9BEC10d1B5E41b1873E78d19501D5Fa
+cast call "$ROLLUP" 'account(uint64)(uint40)' 7 --rpc-url "$RPC_URL"
+cast call "$ROLLUP" 'nonce(uint64)(uint24)' 7 --rpc-url "$RPC_URL"
+```
 
-**Modular Client Node: P2P Gossip Networking and Data Publishing**\
-The M3tering client node "Console" is designed as a modular and extensible component, enabling direct participation in the network without relying on intermediaries. Each participant can run a lightweight client node—no centralized relayer needed. By enabling p2p operation and diversity of implementation, V2 strengthens the protocol’s neutrality, reliability, and developer adoption across ecosystems. The modularity of the node software also supports optional plug-ins for&#x20;
+The first result is whole Wh. The second is the last action included for that meter. For an unused meter both are zero. On Sepolia the deploying wallet can change the ordinary transition program’s verification key via `setProgramVKey`. This is a testnet trust assumption. [Deployment record](https://github.com/M3tering/Rollup/blob/ac57e17cddc86ccc70a3246bcdcd63db6c49a733/deployments/sepolia.json) · [Verified contract](https://sepolia.etherscan.io/address/0x9a9ED9b9A9BEC10d1B5E41b1873E78d19501D5Fa#code)
 
-* data propagation via gossip and pub/sub protocols (eg Libp2p, Waku or Streamr)
-* custom archiving strategies (e.g. Ethstorage, Ethswarm, Filcoin/IPFS, Arweave or Cloud providers).&#x20;
+## Follow a reading
 
-Together, these improvements make M3tering Protocol the most versatile, and developer-friendly stack for decentralized energy metering, energy asset tokenization, and P2P energy markets. In the pages that follow, you will find detailed specifications and reference implementations to help you integrate, extend, and contribute to the M3tering ecosystem.
+1. **Register the meter.** The current NFT owner registers the device’s Ed25519 public key on the chosen Rollup. [M3ter identity and keys](../m3ters.md)
+2. **Publish an action.** The signed message contains a nonce and an energy increment in milliwatt-hours. Console can send it directly to a prover and over configured gossip networks. [Wire format and example](data-payload-format.md)
+3. **Prove and commit.** A prover collects readings, validates them and proves the resulting changes. The Rollup writes the changed words to its own storage. [Accounting, proof and contract reads](state-evaluation-rollup.md)
+4. **Operate or fork.** Operators choose their intake paths and proving schedule. A node can also deploy a child from proven historical state and adopt its address. [Running a prover](running-a-prover.md) · [Forks and adoption](forks.md)

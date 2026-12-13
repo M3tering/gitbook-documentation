@@ -28,79 +28,26 @@ Unlike a fungible token, each NFT has a unique `tokenId`. That identity can pers
 The M3ter NFT therefore provides:
 
 * **unique identity** — one stable token ID for one registered meter identity;
-* **key discovery** — a canonical onchain location for the device's public key;
+* **key discovery** — a token ID that identifies the device’s key on the selected Rollup;
 * **ownership and administration** — a standard account with authority over defined identity operations;
 * **contract composability** — a reference that application contracts can use in agreements and accounting;
 * **provenance** — an onchain history of minting, ownership transfers, and key updates; and
 * **extensibility** — a link to descriptive metadata and independently issued attestations.
 
-### Technical functions
+### Ownership and the v2 key registry
 
-The protocol separates these responsibilities: a Nouns-derived ERC-721 system handles issuance, ownership, metadata, and governance, while a separate keystore maps the same token IDs to meter public keys. The **M3ter NFT contract** handles issuance, ERC-721 ownership and transfers. The **keystore contract** associates the same token IDs with Ed25519 device public keys.
+The ERC-721 contract supplies the token ID and its current owner. Each Rollup stores the device’s full 32-byte Ed25519 public key for that ID, alongside the meter accounts and nonces. A single ID connects these records. For example, meter 42 gets its authority from `M3ter.ownerOf(42)`, its key from `rollup.publicKey(42)`, and its energy balance from `rollup.account(42)`.
 
-```
-NFT tokenId 42  ↔  keystore slot 42  ↔  account state index 42
-```
+| Call | Behavior |
+| --- | --- |
+| `M3ter.ownerOf(uint256 id)` | Returns the current owner of the NFT |
+| `rollup.setPublicKey(uint64 id, bytes32 key)` | Registers or replaces the key; only the current NFT owner can call |
+| `rollup.publicKey(uint64 id)` | Returns the registered key, or zero when absent or revoked |
+| `rollup.m3terId(bytes32 key)` | Returns the ID for a registered key. Reverts for zero, unknown or revoked keys. ID zero is a valid result |
 
-The keystore does not issue another token. Entry 42 identifies M3ter NFT #42 because authorization is resolved against the NFT contract and the key is stored at the slot derived from that same ID.
+A nonzero key can belong to one meter at a time on a given Rollup. Rotation removes the old reverse entry. Passing a zero key revokes registration. Both operations preserve the energy account and nonce. The new NFT owner can rotate or revoke the key after a transfer; the transfer itself leaves the registration intact. Indexers can follow `KeyChanged(uint64 indexed id, bytes32 key)` on the Rollup.
 
-> Separating these responsibilities keeps the cryptographic registry small, stable and most importantly lets the signature authentication (during state evaluation) depend on a predictable key layout used to verify Merkel trie proofs, that include the keys in the Ethereum state root.
-
-#### Minting a M3ter
-
-The Nouns-derived issuance system mints M3ters through recurring auctions rather than an unrestricted public mint. Auction settlement assigns the next token ID, transfers the new NFT to the winner, establishes its governance power, and starts the next auction according to the configured rules.
-
-The exact cadence, reserve price, auction duration, founder allocation, renderer, and proceeds recipient are deployment parameters and should be documented from the deployed Nouns Builder contracts.
-
-#### Registering or rotating the device key
-
-The token owner calls:
-
-```solidity
-setPublicKey(uint256 tokenId, bytes32 newKey)
-```
-
-The contract binds a 32-byte Ed25519 public key to the token ID and emits:
-
-```solidity
-event NewKey(
-    uint256 indexed tokenId,
-    bytes32 indexed publicKey,
-    address from,
-    uint256 timestamp
-);
-```
-
-The corresponding private key remains in the meter's secure environment and must never be published onchain. The meter uses it to sign energy payloads. Verifiers retrieve the registered public key and use it to check that a payload was signed by the device identity associated with the token.
-
-Allowing the owner to change the public key supports commissioning, hardware replacement, recovery, and key rotation without discarding the token's stable identity. Applications that depend on key history should follow `NewKey` events and define how they treat measurements around a rotation. The keystore should also enforce unique keys and invalidate stale reverse mappings during rotation. Otherwise an old key may continue to resolve to a token even after `publicKey(tokenId)` has changed. Zero keys and the ambiguity between an absent entry and token ID `0` should be handled explicitly.
-
-#### Looking up identity
-
-The contract exposes both directions of the identity relationship:
-
-```solidity
-publicKey(uint256 tokenId) → bytes32
-tokenID(bytes32 publicKey) → uint256
-```
-
-The first resolves a known M3ter to its current key. The second resolves a public key to its token ID. This allows gateways, provers, explorers, and applications to begin with either identifier.
-
-#### Ownership and discovery
-
-As an ERC-721, the contract supports the standard ownership, approval, and transfer interface. It additionally exposes enumeration functions for discovering the total token supply, tokens by global index, and tokens owned by an account.
-
-Ownership determines who may perform owner-authorized NFT operations such as changing the registered key. Application-specific authority should be checked separately. A controller should not treat every NFT transfer as an unconditional physical operating command unless the application and installation explicitly define that behavior.
-
-#### Metadata lookup
-
-The contract exposes:
-
-```solidity
-tokenURI(uint256 tokenId) → string
-```
-
-The returned URI points to descriptive metadata for the M3ter. In the current contract, this URI is supplied during minting and there is no public function for changing it later.
+The device keeps the private signing key. An application can discover descriptive NFT metadata with `tokenURI(uint256 id)` and query the chosen Rollup for energy state. A fork imports the account and nonce, and requires the owner to register a key on the child. [Rollup interface](https://github.com/M3tering/Rollup/blob/ac57e17cddc86ccc70a3246bcdcd63db6c49a733/src/interfaces/IRollup.sol) · [V2 deployments and reads](v2.0/README.md)
 
 ### What does a M3ter NFT represent?
 
@@ -112,7 +59,7 @@ The common element is not the type of equipment. It is that the meter observes e
 
 In one sentence
 
-> **A M3ter NFT is the persistent onchain identity and cryptographic key registry for a physical metering endpoint, linking its ownership, descriptive context, verified energy state, and application agreements through one stable token ID.**
+> **A M3ter NFT is the persistent onchain identity for a physical metering endpoint, linking its ownership, descriptive context, verified energy state, and application agreements through one stable token ID.**
 
 The NFT makes the meter addressable. The device signature makes its reports authentic. Together, these functions allow a physical energy resource to participate as a first-class actor in the energy internet.
 

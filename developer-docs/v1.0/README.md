@@ -4,6 +4,8 @@ icon: code-branch
 
 # V1.0 (Genesis)
 
+This section preserves the Arweave and SmartWeave implementation. For current meter payloads, Ethereum contracts and prover operation, start with [V2.0](../v2.0/README.md).
+
 The M3tering Protocol specifies a framework for secure and transparent metering of electricity consumption and tracking of the associated transactions, using a combination of secure smart meter hardware and an Arweave-based smart contracts known as SmartWeave contracts.
 
 <figure><picture><source srcset="../../.gitbook/assets/Screenshot 2024-07-06 at 10-26-26 M3tering - draw.io.png" media="(prefers-color-scheme: dark)"><img src="../../.gitbook/assets/M3tering.svg" alt=""></picture><figcaption></figcaption></figure>
