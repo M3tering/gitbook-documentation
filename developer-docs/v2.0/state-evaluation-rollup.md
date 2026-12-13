@@ -1,5 +1,5 @@
 ---
-description: What a proof establishes and what a contract can read after settlement.
+description: Per-meter transition relation, word-level concurrency and the public proof statement.
 icon: terminal
 cover: ../../.gitbook/assets/bafybeig7vgexhnre4doaqowyrhppq4mxrmy5h2kteaur73jakskhx7gcaq.png
 coverY: 293.97326058923727
@@ -7,18 +7,64 @@ coverY: 293.97326058923727
 
 # Verified energy state
 
-For every meter the Rollup answers two questions. How many whole watt-hours have been counted? Through which nonce? These two values let independent parties refer to the same point in a meter’s history.
+For meter `i` on Rollup `R`, the accounting state is `S_R(i) = (E, n)`, where `E` is a uint40 cumulative whole-Wh account and `n` is a uint24 nonce. The key registry `K_R(i)` supplies the currently enrolled Ed25519 public key. An ordinary update is atomic across its changed words.
 
-## The accounting rule
+## Transition relation
 
-A prover begins with the meter’s existing account and last accepted nonce. It verifies the signature on each new action against the registered key and counts consecutive nonces. For each meter in each commitment, it sums the energy increments in mWh, divides by 1,000, discards the fractional Wh and adds the whole Wh to the old account. The last accepted action becomes the new nonce. Neither field may overflow.
+Let a batch accept `k` actions for meter `i`, with consecutive nonces `n+1 ... n+k` and authenticated increments `e_j` in mWh. Each increment is an unsigned integer. Each signature must verify under the nonzero key `K_R(i)`. The post-state satisfies
 
-For example, two consecutive readings of 600 mWh in the same commitment add 1 Wh. In separate commitments they add 0 Wh each. The nonce advances twice in either case. **Batch boundaries can therefore affect the recorded Wh.** An application that needs the original mWh readings for an audit must arrange to retain them. [Signed actions](data-payload-format.md) · [Archives](archives.md)
+```text
+n' = n + k                         n' < 2^24
+E' = E + floor(sum(e_j) / 1000)    E' < 2^40
+```
 
-## From a proof to public state
+The division occurs **per meter, per commitment**. The discarded remainder ranges from 0 to 999 mWh. Two 600 mWh actions contribute 1 Wh together and 0 Wh in separate commitments. Replicas evaluating the same committed transitions agree exactly. Repartitioning the same action stream into different valid batches can change cumulative Wh. Exact historical mWh therefore requires retention of the signed inputs. [Accounting rules and test vectors](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/lib/src/accounting.rs)
 
-The proof binds the chain and Rollup, the changed storage slots, their old and new values, and the registered keys used for the changed meters. The Rollup supplies the old values and keys from its own state. If another commitment changes a starting word or an owner rotates a key used in the proof, a proof for the old inputs cannot advance that state. All changes in an accepted batch take effect together.
+## Storage layout and update encoding
 
-The accounts live in Ethereum contract storage. Four meters share each 32-byte word. Each meter has a 40-bit account in Wh and a 24-bit nonce. A commitment carries only the changed words, with their slot numbers and full replacement values. The Rollup emits the same updates for indexers. Applications can read a single meter’s account and nonce directly without retrieving the individual signed actions.
+```text
+word[s]      MSB                                           LSB
+             +-----------+-----------+-----------+-----------+
+             | lane 3    | lane 2    | lane 1    | lane 0    |
+             +-----------+-----------+-----------+-----------+
+meter ID       4s + 3      4s + 2      4s + 1      4s
 
-A verified total establishes that the enrolled key signed the increments counted under these rules. Meter placement, calibration and any commercial agreement are separate sources of evidence. A proof also leaves open whether every outstanding action has reached a prover. A quiet account may mean a quiet meter, a delivery problem or an outstanding nonce gap. [Delivery and independent provers](running-a-prover.md)
+one lane     bit 63            bit 40 39                     0
+             +-----------------------+-----------------------+
+             | nonce (24 bits)       | account Wh (40 bits)  |
+             +-----------------------+-----------------------+
+```
+
+The logical word index is `s = floor(i / 4)`. Lane `i mod 4` starts at bit `64 * (i mod 4)`. Its integer value is `(n << 40) | E`. Each update record is `BE32(s) || BE256(newWord)`. Records are strictly increasing by index. The event `StateCommitted(updates)` carries these same absolute replacement words, allowing an indexer to apply sparse updates in chain order. The Rollup exposes individual accounts and nonces directly to other contracts.
+
+## Ordinary proof statement
+
+Let `H` denote Keccak-256 and `||` byte concatenation. For each changed word, form four 32-byte entries in lane order 0 through 3. Use the registered key for each changed lane and 32 zero bytes for each unchanged lane. Then compute
+
+```text
+keysHash_s = H(entry_0 || entry_1 || entry_2 || entry_3)
+record_s   = BE32(s) || BE256(oldWord) || BE256(newWord) || keysHash_s
+statement  = H(BE256(chainId) || address20(R) || concat_sorted(record_s))
+```
+
+The guest proves the accounting relation. The Rollup reconstructs the statement from calldata, its current words and its current keys. This binds the private witness to the exact state the transaction consumes without historical storage proofs on ordinary updates. A change to a consumed word invalidates an outstanding proof even if another meter in the word caused the change. Disjoint word sets can advance independently, subject to the enrolled keys and verifier remaining applicable. [Transition program](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/lib/src/transition.rs) · [Rollup verifier boundary](https://github.com/M3tering/Rollup/blob/21556031c4517b18b774e93d2f8c880b7ab1a0e9/src/Rollup.sol)
+
+## SP1 and Groth16 verification
+
+The reference prover executes the transition program in the SP1 zkVM and produces a Groth16-wrapped proof for Ethereum. The Rollup supplies the expected SP1 program verification key and the reconstructed public values to the verifier gateway. A prover can outsource proof generation. Acceptance still depends on the designated program, the verifier and the soundness assumptions of the proof system, including the Groth16 circuit’s trusted setup. [SP1 proving path](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/host/src/main.rs) · [Groth, *On the Size of Pairing-Based Non-interactive Arguments*](https://eprint.iacr.org/2016/260)
+
+```text
+Offchain                                      Ethereum
+signed actions + witness                      updates + live words and keys
+          |                                               |
+          v                                               v
+SP1 transition program                          reconstruct public values
+          |                                               |
+          v                                               v
+   Groth16 proof -----------------------------> verifier <--- program key
+                                                    |
+                                                    v
+                                            accept or revert
+```
+
+Groth16 is a pairing-based zk-SNARK. Ethereum supplies the BN254 (alt_bn128) group operations and pairing check used by the verifier. EIP-196 specifies G1 addition and scalar multiplication. EIP-197 specifies the pairing-product check. Ed25519 signature verification runs inside the proved computation. The onchain verifier checks a succinct proof covering all accepted signatures in the batch. State updates and their affected slots remain public, and disclosure of witness data to a proving service depends on the chosen proving arrangement. [EIP-196](https://eips.ethereum.org/EIPS/eip-196) · [EIP-197](https://eips.ethereum.org/EIPS/eip-197) · [SP1 Ethereum verifiers](https://github.com/succinctlabs/sp1-contracts)

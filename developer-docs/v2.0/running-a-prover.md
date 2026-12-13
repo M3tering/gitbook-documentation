@@ -1,29 +1,29 @@
 ---
-description: How readings reach known and unknown provers, even when a delivery path fails.
+description: Parallel dissemination, nonce-gap recovery and permissionless proof submission.
 ---
 
 # Delivery and independent provers
 
-A publisher should be able to go offline after sharing a signed reading and have someone else prove it. A new prover should be able to start collecting readings without persuading every meter owner to add its URL. These two goals are why v2 supports parallel delivery paths.
+V2 defines no privileged ingestion endpoint or sequencer. A publisher distributes the same signed actions over any configured subset of direct HTTPS, Streamr and Waku. Each prover independently chooses its subscriptions, target Rollup and proving schedule. Interoperability requires a shared route and compatible envelope encoding. Gossip subscribers can collect actions without prior registration with individual publishers.
 
-| Path a participant can opt into | How a reading reaches a prover |
-| --- | --- |
-| Direct HTTPS | A publisher sends to a prover whose endpoint it already knows. This gives the two parties a direct route. |
-| Streamr | A publisher writes to a M3tering action stream it has permission to publish to. Provers subscribe to that stream. |
-| Waku | Publishers and provers use an agreed M3tering action topic and compatible network routing. A publisher can reach subscribers it has never met. |
+```text
+                        enabled routes operate concurrently
 
-Each side chooses its own paths. A publisher can use all three **at the same time**. Failure of its HTTPS endpoint need not delay gossip, and a prover can subscribe to both networks without exposing an inbound HTTPS endpoint. Delivery requires at least one reachable path in common. Independent peers and infrastructure matter here. Three paths that all depend on the same gateway can fail together.
+                     +--> HTTPS endpoint ---------> addressed prover
+                     |
+publisher / gateway -+--> Streamr action stream --> subscribed provers
+                     |
+                     +--> Waku action topic ------> subscribed provers
 
-## Publish until counted
+          Any prover may receive copies through more than one route.
+```
 
-A publisher retains unproved actions and periodically republishes them, including older nonces in a batch. It can stop retrying an action on a branch once that meter’s nonce in finalized Rollup state covers it. An HTTP acknowledgement or a peer accepting a message only reports delivery on that path.
+HTTPS requires prior endpoint discovery. Streamr requires agreement on the stream and appropriate publication permissions. Waku requires compatible routing, peers and an agreed action topic. A managed gateway can relay retained actions through its own configured paths when its central publisher is unavailable. Shared gateways, upstream connectivity and common peers can correlate failures across nominally distinct routes. [Reference publisher](https://github.com/M3tering/Console) · [Reference prover](https://github.com/M3tering/Prover/tree/propter-polar-bear)
 
-A receiving prover checks the signature and sequence against its chosen Rollup and recognizes repeated copies. If it sees 43 while 42 is missing, it can retain 43 and obtain 42 from a later broadcast, another peer or an archive. Other meters can advance in the meantime. Gateways that normally rely on a central publisher can use their own configured paths during an outage. The original signed action remains valid through that change of route. [Archives and recovery](archives.md)
+## Delivery semantics and liveness
 
-Independent implementations also need to agree on the stream or topic and its message envelope. A publisher can batch several actions from one meter while preserving the original signed bytes inside. A prover can extract the same action from any supported envelope and validate it once. Implementers joining existing peers can consult their transport formats. [Reference publisher](https://github.com/M3tering/Console) · [Reference prover](https://github.com/M3tering/Prover/tree/propter-polar-bear)
+Publishers retain pending actions and periodically rebroadcast them. Transport acknowledgements report progress on a route. The finalized nonce on the publisher’s selected Rollup supplies the branch-specific cutoff for retransmission. Identical copies are idempotent for accounting. Distinct signed payloads under the same key and nonce constitute conflicting evidence and must not both contribute to a single history.
 
-## Who may prove
+A prover can buffer out-of-order arrivals. Only a contiguous suffix beginning at the next expected nonce can advance a meter. A missing nonce stalls that meter while other meters remain eligible. Recovery uses a later rebroadcast, another peer or an archive containing the original signed action. [Archives and recovery](archives.md)
 
-Provers gather consecutive actions, compute the resulting accounts and present a proof to the Rollup. Submission is open to anyone who can satisfy the verifier and pay for the transaction. Provers can choose different schedules, data sources and proving infrastructure. If two provers race to update the same storage word, the later submitter must work from the state that Ethereum actually accepted.
-
-An application can run its own prover when timely inclusion matters. It then controls which available actions it collects and when it tries to commit them. It still needs access to the signed readings, the registered keys, proving resources and Ethereum. Readers that only need verified totals can use the Rollup without operating a prover. [Building on verified state](applications.md)
+Permissionless submission makes hosted proving substitutable. An application can operate an independent prover to control its own inclusion policy, conditional on access to valid inputs, proving capacity, transaction funding and Ethereum inclusion. Parallel proving is useful across disjoint state words. Batches that contend for the same word may require reproving against the intervening commitment. [Word-level concurrency](state-evaluation-rollup.md)
