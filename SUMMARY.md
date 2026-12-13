@@ -14,6 +14,8 @@
 * [V2.0 (Current)](developer-docs/v2.0/README.md)
   * [Data Payload Format](developer-docs/v2.0/data-payload-format.md)
   * [State Evaluation (Rollup)](developer-docs/v2.0/state-evaluation-rollup.md)
+  * [Running a prover](developer-docs/v2.0/running-a-prover.md)
+  * [Forks and adoption](developer-docs/v2.0/forks.md)
 
 ***
 
