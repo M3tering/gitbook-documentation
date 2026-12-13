@@ -41,6 +41,12 @@ V2   signed actions ---> independent prover ---> proof + changed words
 
 This is an architectural evolution. A v1 SmartWeave payload and a v2 binary action have different signed preimages. The v2 fork proof imports accounts from a compatible Ethereum Rollup. Translating historical v1 interactions into v2 genesis would require its own authenticated mapping. [V1 payload](../v1.0/data-payload-format.md) · [V2 payload](data-payload-format.md) · [Fork genesis](forks.md)
 
+## Why a general-purpose zkVM
+
+V2 uses the **SP1 zkVM** to prove execution of a Rust accounting program compiled to RISC-V. With a custom metering circuit, implementers would also have to express the signature checks, integer bounds, nonce progression and packing rules as circuit constraints and keep those constraints consistent with the accounting specification. SP1 supplies the execution constraints. The M3tering guest specifies the transition and commits its public result. Independent reviewers can inspect the guest, exercise the same accounting functions with native test vectors, and check that the deployed Rollup accepts the verification key for the intended build. [SP1 architecture](https://github.com/succinctlabs/sp1) · [M3tering transition guest](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/program/src/main.rs)
+
+This choice shifts engineering effort from circuit design to program correctness, witness authentication and reproducible guest builds. It also makes proving cost sensitive to the guest’s execution trace. The same VM supports a second guest for fork genesis, with a different statement and verification key. Groth16 wraps the resulting execution proof for Ethereum verification. [Execution and verification boundary](state-evaluation-rollup.md) · [Fork genesis](forks.md)
+
 ## Scaling model
 
 Let **A** be the number of accepted actions, **M** the number of distinct updated meters, and **W** the number of distinct storage words they occupy in a batch. Signature checking scales with A offchain. Ethereum verifies one ordinary batch proof and receives **36W bytes** of encoded state updates, excluding the proof and outer ABI framing. Four meter accounts share each word, so `ceil(M / 4) <= W <= M <= A`. Repeat observations of an active meter increase proving work without increasing its word count.
