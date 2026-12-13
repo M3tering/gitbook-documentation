@@ -1,5 +1,5 @@
 ---
-description: registered protocol identity associated with a physical metering endpoint.
+description: How a physical meter gets a persistent identity and a voice on each Rollup.
 icon: hexagon-vertical-nft
 cover: ../.gitbook/assets/Screenshot 2023-12-18 at 05-48-17 1000x Podcast.png
 coverY: 132.37112081584854
@@ -36,18 +36,11 @@ The M3ter NFT therefore provides:
 
 ### Ownership and the v2 key registry
 
-The ERC-721 contract supplies the token ID and its current owner. Each Rollup stores the device’s full 32-byte Ed25519 public key for that ID, alongside the meter accounts and nonces. A single ID connects these records. For example, meter 42 gets its authority from `M3ter.ownerOf(42)`, its key from `rollup.publicKey(42)`, and its energy balance from `rollup.account(42)`.
+The NFT identifies the meter across applications and forks. Its current owner chooses which public key may speak for it on each Rollup. The device holds the private signing key. Any participant can read the full registered public key onchain, look up the meter associated with it and independently check an action before relaying or proving it.
 
-| Call | Behavior |
-| --- | --- |
-| `M3ter.ownerOf(uint256 id)` | Returns the current owner of the NFT |
-| `rollup.setPublicKey(uint64 id, bytes32 key)` | Registers or replaces the key; only the current NFT owner can call |
-| `rollup.publicKey(uint64 id)` | Returns the registered key, or zero when absent or revoked |
-| `rollup.m3terId(bytes32 key)` | Returns the ID for a registered key. Reverts for zero, unknown or revoked keys. ID zero is a valid result |
+A nonzero key can belong to one meter at a time on a Rollup. Rotating it replaces the previous registration. Revoking it stops new readings from advancing that meter on that branch. Both operations preserve the energy already counted and the last accepted nonce. Transferring the NFT gives the new owner authority over future registration while the existing key remains in effect until changed.
 
-A nonzero key can belong to one meter at a time on a given Rollup. Rotation removes the old reverse entry. Passing a zero key revokes registration. Both operations preserve the energy account and nonce. The new NFT owner can rotate or revoke the key after a transfer; the transfer itself leaves the registration intact. Indexers can follow `KeyChanged(uint64 indexed id, bytes32 key)` on the Rollup.
-
-The device keeps the private signing key. An application can discover descriptive NFT metadata with `tokenURI(uint256 id)` and query the chosen Rollup for energy state. A fork imports the account and nonce, and requires the owner to register a key on the child. [Rollup interface](https://github.com/M3tering/Rollup/blob/ac57e17cddc86ccc70a3246bcdcd63db6c49a733/src/interfaces/IRollup.sol) · [V2 deployments and reads](v2.0/README.md)
+When a Rollup forks, accounts and nonces carry over at the fork checkpoint. Each NFT owner decides whether to enroll the device on the child. That choice can be made without replacing the device or changing its signed message. [Signed meter actions](v2.0/data-payload-format.md) · [Forks and fork choice](v2.0/forks.md)
 
 ### What does a M3ter NFT represent?
 

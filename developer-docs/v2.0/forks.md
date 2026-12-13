@@ -1,33 +1,23 @@
 ---
-description: Continue a parent Rollup’s accounts and nonces on a new contract.
+description: How a child inherits a verified history and how each participant chooses whether to follow it.
 ---
 
-# Forks and adoption
+# Forks and fork choice
 
-A fork deploys a new Rollup on the same chain, starting from the parent’s meter accounts and nonces at one historical block. The parent stays live and can advance independently. A meter at nonce 100 in that snapshot starts its next action on the child at 101. **Keys start empty on the child.** Each NFT owner opts in by registering a key there. Neither the existing firmware nor the signed action format needs to change.
+Two communities can agree on all the energy recorded up to a particular Ethereum block and disagree about the rules they want to use tomorrow. A fork lets each continue from that shared history. **Anyone may deploy a child Rollup.** The protocol gives no account a special role to authorize a fork, seal the parent or declare a successor for everyone.
 
-A historical snapshot can be older than the parent’s latest commit. Applications should record the parent, snapshot block hash and child address when choosing which history to follow. An operator’s local fork name is only a way to resume work. Other applications choose a chain and contract address independently.
+## What the child inherits
 
-## Create and adopt a fork
+A fresh Rollup begins at zero. A v2 fork instead identifies a parent Rollup and a historical block on the same chain. At deployment, the child verifies a genesis proof binding that parent, the canonical block hash and the complete snapshot of meter accounts and nonces. This prevents a fork publisher from silently omitting a meter or editing its starting balance while claiming the same checkpoint. All imported accounts must fit in the child’s deployment transaction for this form of atomic migration. Applications can inspect both the origin of the snapshot and the rules the child will use afterward.
 
-The published polar-bear prover includes the genesis guest and matching child creation bytecode. Choose a local name, such as `sepolia-december`, and run these from the prover checkout:
+If a meter held 8,400 Wh at nonce 100 in that snapshot, the child opens at 8,400 Wh and expects nonce 101 next. The parent can continue to accept readings while the child is being prepared and after it goes live. Later changes on either branch stay on that branch.
 
-| Command | Result |
-| --- | --- |
-| `./node fork sepolia-december` | Collect and check the snapshot without spending ETH or PROVE |
-| `./node fork sepolia-december --prove` | Obtain a genesis proof and save the constructor inputs; the node keeps its current target |
-| `./node fork sepolia-december --broadcast` | Obtain or reuse the proof, deploy the child and switch this node after finality |
+**The child starts with an empty key registry.** Each M3ter NFT owner chooses whether to register a key there. Registering the existing key lets the device continue with its existing signed format. The owner can also revoke the key on the parent to stop further updates for that meter there. Adoption by the meter owner and adoption by an application are independent decisions. [M3ter identity](../m3ters.md)
 
-Reuse the name to continue the same operation. Use a new name for a new snapshot. The worker stores `snapshot.json`, `witness.rlp` and, after proving, `proof.hex` under `/data/forks/<name>/`. An explicit proof request can spend SP1 credits even when scheduled proving is disabled. Broadcasting also requires deployment ETH. [Operator instructions](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/README.md#forking-a-rollup)
+## Who chooses which fork counts?
 
-## What the genesis proof establishes
+An application can pin a Rollup address on a specific chain, publish its choice under an ENS name it controls, or follow a name maintained by a community it trusts. Anyone can offer a fork choice through a name they control. Only those who elect to follow that name adopt its changes. Publishing a child, or pointing one prover at it, leaves every other participant’s choice intact.
 
-The guest authenticates the parent account against the state root in the Ethereum block header and reconstructs its complete storage trie off-chain. A match with the authenticated storage root establishes that the exported words are complete. The constructor receives only the parent address, block number, logical array length, sorted nonzero word records and succinct proof. It derives the canonical block hash and verifies public values encoded as `abi.encode(parent, blockHash, length, keccak256(records))`. The child preserves the full array length, including empty slots.
+Consider two cooperatives that initially follow the same parent. The first updates its ENS record to point to a verified child. Its applications that resolve that name can follow the child with their existing contract code. The second keeps its record pointing at the parent and continues using it. Neither cooperative needs the other’s permission. Whoever can update a chosen name or its resolver has influence over *its followers*. An application can make that authority as narrow and visible as its agreement requires. [Building on verified state](applications.md)
 
-The CLI normally selects a finalized block. With an RPC that only serves account proofs at the head, it can capture the witness there and wait for that exact block to finalize before requesting a paid proof. For a specific older finalized block, use `--block NUMBER` and a suitable archive RPC. The constructor must still be able to authenticate the block hash at deployment using `BLOCKHASH` or the EIP-2935 history contract (up to 8,191 ancestor blocks where available). All imported words must fit in one creation transaction. [Fork constructor](https://github.com/M3tering/Rollup/blob/21556031c4517b18b774e93d2f8c880b7ab1a0e9/src/ForkRollup.sol) · [Genesis guest](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/genesis/src/lib.rs) · [EIP-2935](https://eips.ethereum.org/EIPS/eip-2935)
-
-## When the node switches
-
-Parent commitments can continue while the genesis proof is prepared. Before sending the deployment, the node journals one signed Ethereum transaction and pauses parent submissions. A successful child emits `Forked(parent, blockNumber, blockHash)` and `StateCommitted(records)` in its creation receipt. After that receipt is finalized and checked, a single PostgreSQL transaction changes the active Rollup address and reclassifies the queue against the imported nonces. A reverted deployment keeps the parent active. After interruption the worker can resume the journaled transaction.
-
-Readings already counted at genesis stay consumed. Retained readings newer than the snapshot can advance the child once their signatures match its registered keys. A fork changes this node’s target; publishers, other provers and application developers choose whether to follow. [Cutover implementation](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/services/fork/deploy.cjs)
+A genesis proof establishes historical continuity at one block. It does not choose the most legitimate successor or vouch for the child’s future verification rules. Those judgments belong to the people and applications adopting it.
