@@ -1,9 +1,9 @@
 redirects:
-  protocol-design/v2.0/running-a-prover: developer-docs/v2.0/data-payload-format.md
-  protocol-design/v2.0/archives: developer-docs/v2.0/data-payload-format.md
-  protocol-design/v2.0/forks: developer-docs/v2.0/state-evaluation-rollup.md
-  protocol-design/v2.0/applications: developer-docs/v2.0/state-evaluation-rollup.md
-  developer-docs/v2.0/running-a-prover: developer-docs/v2.0/data-payload-format.md
+  developer-docs/v2.0/applications: developer-docs/v2.0/state-evaluation-rollup.md
   developer-docs/v2.0/archives: developer-docs/v2.0/data-payload-format.md
   developer-docs/v2.0/forks: developer-docs/v2.0/state-evaluation-rollup.md
-  developer-docs/v2.0/applications: developer-docs/v2.0/state-evaluation-rollup.md
+  developer-docs/v2.0/running-a-prover: developer-docs/v2.0/data-payload-format.md
+  protocol-design/v2.0/applications: developer-docs/v2.0/state-evaluation-rollup.md
+  protocol-design/v2.0/archives: developer-docs/v2.0/data-payload-format.md
+  protocol-design/v2.0/forks: developer-docs/v2.0/state-evaluation-rollup.md
+  protocol-design/v2.0/running-a-prover: developer-docs/v2.0/data-payload-format.md

@@ -9,6 +9,8 @@ coverY: 293.97326058923727
 
 On a chosen Rollup, `account(id)` returns a meter’s total in whole watt-hours. `nonce(id)` returns the last action included for that meter. A fresh account starts at zero for both. An application can read these values from its own contract. Offchain readers comparing several meters should use the same Ethereum block so the values describe the same point in time.
 
+For the two decisions an application makes when changing branches, see [what a fork inherits](#forks-and-fork-choice) and [how an application adopts it](#choosing-a-rollup-in-an-application).
+
 ## How readings become watt-hours
 
 For each meter, the prover starts at the stored nonce and accepts consecutive, correctly signed actions beginning with the next nonce. It adds their energy in mWh, divides the sum by 1,000 and adds the whole Wh to the existing account. A valid zero-energy action advances the nonce too.
