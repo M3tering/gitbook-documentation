@@ -1,37 +1,30 @@
 ---
-description: Read verified meter accounts on Ethereum Sepolia and follow a signed reading to settlement.
+description: How independent participants turn signed measurements into a shared energy account.
 icon: code-merge
 cover: ../../.gitbook/assets/monzov2-OG.png
 coverY: -67.4265339626058
 ---
 
-# V2.0 (Current)
+# V2.0 · Protocol architecture
 
-A meter signs the energy measured since its previous reading. A prover checks consecutive readings and submits a proof to an Ethereum contract called the Rollup. Once Ethereum accepts the update, another contract on the same chain can read the meter’s cumulative watt-hours and its last accepted nonce. A billing application supplies its own tariff, payer and settlement rules.
+A household and a solar cooperative can agree to pay for each watt-hour that crosses a meter. They need a way to agree on the meter, which readings have already been counted, and which history their agreement follows. They can do this even if they use different gateways, keep different archives and never use the same proving service.
 
-## Read a meter on Sepolia
+The common record in v2 is small. For each M3ter, an Ethereum Rollup holds a cumulative energy account in whole watt-hours and the nonce of its last accepted action. Anyone can submit a proof that advances the record under the Rollup’s rules. A contract on that chain can then use the account directly. The tariff, the parties to the agreement and the decision to pay belong to the application.
 
-The documented deployment is on **Ethereum Sepolia, chain ID 11155111**. Pin both the chain ID and the Rollup address in your application. Two Rollups on the same chain can have different histories and registered keys. A contract on another chain needs a separately authenticated way to obtain this state.
+## Follow one reading
 
-| Sepolia contract | Address |
-| --- | --- |
-| Rollup and meter-key registry | `0x9a9ED9b9A9BEC10d1B5E41b1873E78d19501D5Fa` |
-| M3ter ERC-721, used to check token ownership | `0x2c0008b6ea87802fc729A8f34B534F9D90d7Ac53` |
-| SP1 proof verifier gateway | `0x397A5f7f3dBd538f23DE225B51f532c34448dA9B` |
+1. **The device signs once.** Its signature covers a sequence number and an energy increment. The NFT owner chooses which key may speak for that meter on a particular Rollup. [Meter identity](../m3ters.md) · [Signed actions](data-payload-format.md)
+2. **The publisher chooses how the reading travels.** A gateway can send the same action directly to a known prover and simultaneously publish it on shared networks. A prover that the household has never heard of can receive it there. The gateway can also preserve a copy at archive destinations it chooses. [Delivery and independent provers](running-a-prover.md) · [Archives and recovery](archives.md)
+3. **A prover accounts for it.** Starting at the last accepted nonce, a prover collects consecutive signed actions and proves the change in watt-hours. Ethereum verifies the update against the Rollup’s current state and registered keys. A second delivery of the same action cannot advance that account again. [Verified energy state](state-evaluation-rollup.md)
+4. **Each application chooses the history it uses.** The cooperative can pin a Rollup or follow an address published under an ENS name of its choice. A neighboring cooperative can make a different choice with the same meter hardware and message format. [Forks and fork choice](forks.md) · [Building on verified state](applications.md)
 
-With Foundry and a Sepolia RPC, read meter 7 with two unsigned calls. To compare several readings at the same instant, pass the same block number to each call via `--block`.
+## Where trust enters
 
-```sh
-ROLLUP=0x9a9ED9b9A9BEC10d1B5E41b1873E78d19501D5Fa
-cast call "$ROLLUP" 'account(uint64)(uint40)' 7 --rpc-url "$RPC_URL"
-cast call "$ROLLUP" 'nonce(uint64)(uint24)' 7 --rpc-url "$RPC_URL"
-```
+| Participant | What others can establish | What still depends on that participant |
+| --- | --- | --- |
+| Meter and NFT owner | The reading was signed by the key enrolled for the meter | The device is installed on the intended circuit and measures it accurately |
+| Publisher, relay or archive | Anyone with the bytes and the relevant key can check the signature | Someone retains the bytes and makes them available |
+| Prover | The chosen Rollup accepted a proof under its verification rules | Someone obtains the next consecutive readings and pays to submit a valid update |
+| Application | Its chosen branch exposes an energy account at an identifiable Ethereum block | Its fork choice, finality policy and agreement determine what that account means for its users |
 
-The first result is whole Wh. The second is the last action included for that meter. For an unused meter both are zero. On Sepolia the deploying wallet can change the ordinary transition program’s verification key via `setProgramVKey`. This is a testnet trust assumption. [Deployment record](https://github.com/M3tering/Rollup/blob/ac57e17cddc86ccc70a3246bcdcd63db6c49a733/deployments/sepolia.json) · [Verified contract](https://sepolia.etherscan.io/address/0x9a9ED9b9A9BEC10d1B5E41b1873E78d19501D5Fa#code)
-
-## Follow a reading
-
-1. **Register the meter.** The current NFT owner registers the device’s Ed25519 public key on the chosen Rollup. [M3ter identity and keys](../m3ters.md)
-2. **Publish an action.** The signed message contains a nonce and an energy increment in milliwatt-hours. Console can send it directly to a prover and over configured gossip networks. [Wire format and example](data-payload-format.md)
-3. **Prove and commit.** A prover collects readings, validates them and proves the resulting changes. The Rollup writes the changed words to its own storage. [Accounting, proof and contract reads](state-evaluation-rollup.md)
-4. **Operate or fork.** Operators choose their intake paths and proving schedule. A node can also deploy a child from proven historical state and adopt its address. [Running a prover](running-a-prover.md) · [Forks and adoption](forks.md)
+An independent implementation can replace any delivery service, storage provider or prover. To contribute to the same history it must preserve the signed bytes, follow the accounting rules and produce an update accepted by that Rollup. A change to those rules can be offered as a fork for participants to evaluate.

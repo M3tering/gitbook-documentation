@@ -1,44 +1,29 @@
 ---
-description: Receive signed actions, diagnose nonce gaps and submit proven state changes.
+description: How readings reach known and unknown provers, even when a delivery path fails.
 ---
 
-# Running a prover
+# Delivery and independent provers
 
-A prover subscribes to signed meter actions, validates them against the active Rollup and stores eligible readings in PostgreSQL. Its worker selects consecutive actions, executes the accounting program locally, requests a Groth16 proof from the SP1 network and submits the result to Ethereum. Anyone running a compatible prover can submit a valid update.
+A publisher should be able to go offline after sharing a signed reading and have someone else prove it. A new prover should be able to start collecting readings without persuading every meter owner to add its URL. These two goals are why v2 supports parallel delivery paths.
 
-## Start a node
+| Path a participant can opt into | How a reading reaches a prover |
+| --- | --- |
+| Direct HTTPS | A publisher sends to a prover whose endpoint it already knows. This gives the two parties a direct route. |
+| Streamr | A publisher writes to a M3tering action stream it has permission to publish to. Provers subscribe to that stream. |
+| Waku | Publishers and provers use an agreed M3tering action topic and compatible network routing. A publisher can reach subscribers it has never met. |
 
-The `propter-polar-bear` release packages the API, worker and guest program. From a machine with Git and Docker Compose:
+Each side chooses its own paths. A publisher can use all three **at the same time**. Failure of its HTTPS endpoint need not delay gossip, and a prover can subscribe to both networks without exposing an inbound HTTPS endpoint. Delivery requires at least one reachable path in common. Independent peers and infrastructure matter here. Three paths that all depend on the same gateway can fail together.
 
-```sh
-git clone --branch propter-polar-bear https://github.com/M3tering/Prover.git
-cd Prover
-./node setup
-./node start
-./node status
-```
+## Publish until counted
 
-Select the target chain and Rollup during setup. To collect readings before paying for proofs, leave scheduled proving disabled. Paid operation needs ETH for the submitting wallet on the target chain and PROVE credits for its SP1 network account. The worker checks local execution limits, estimated transaction gas and funding before requesting a proof. Batch size depends on the readings and the node’s budgets. [Prover setup and configuration](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/README.md)
+A publisher retains unproved actions and periodically republishes them, including older nonces in a batch. It can stop retrying an action on a branch once that meter’s nonce in finalized Rollup state covers it. An HTTP acknowledgement or a peer accepting a message only reports delivery on that path.
 
-## Choose how readings arrive
+A receiving prover checks the signature and sequence against its chosen Rollup and recognizes repeated copies. If it sees 43 while 42 is missing, it can retain 43 and obtain 42 from a later broadcast, another peer or an archive. Other meters can advance in the meantime. Gateways that normally rely on a central publisher can use their own configured paths during an outage. The original signed action remains valid through that change of route. [Archives and recovery](archives.md)
 
-A Console can publish a reading over all its configured paths concurrently. A prover can receive gossip from publishers that have never been given its URL. Configure matching destinations on the two sides. An empty destination disables that path.
+Independent implementations also need to agree on the stream or topic and its message envelope. A publisher can batch several actions from one meter while preserving the original signed bytes inside. A prover can extract the same action from any supported envelope and validate it once. Implementers joining existing peers can consult their transport formats. [Reference publisher](https://github.com/M3tering/Console) · [Reference prover](https://github.com/M3tering/Prover/tree/propter-polar-bear)
 
-| Path | Console publishes using | Prover receives using |
-| --- | --- | --- |
-| Direct HTTPS | `core/prover` and `PREFERRED_PROVER_NODE` | `HTTP_PORT` behind a TLS reverse proxy, route `POST /batch-payloads` |
-| Streamr | `core/streamr` and `STREAMR_STREAM_ID`; publisher needs stream permission | `STREAM_ID`, subscribed to the same stream |
-| Waku | `core/waku` and `WAKU_REST_URL` for the Console’s edge client | `WAKU_REST_URL` for the prover’s edge client, matching content topic (default `/m3tering/1/actions/raw`) |
+## Who may prove
 
-Console groups pending actions by meter and can rebroadcast them until their nonces appear in finalized Rollup state. In a managed deployment central normally publishes for its gateways. During a central outage a gateway can publish the readings it handles through its own configured paths. Multiple deliveries are expected. The prover deduplicates by meter ID and nonce. [Console publishing and outage behavior](https://github.com/M3tering/Console/blob/ea7c785fa7aa9ac3ee610b55aacf44886e5faf32/docs/deployment-guide.md#publishing-readings-prover-streamr-waku)
+Provers gather consecutive actions, compute the resulting accounts and present a proof to the Rollup. Submission is open to anyone who can satisfy the verifier and pay for the transaction. Provers can choose different schedules, data sources and proving infrastructure. If two provers race to update the same storage word, the later submitter must work from the state that Ethereum actually accepted.
 
-HTTPS and Streamr carry the JSON action described in the [payload specification](data-payload-format.md). The reference Waku frame starts with an eight-byte big-endian meter ID followed by up to 100 signed 72-byte actions for that meter. The edge REST interface represents the frame as base64. [Waku receiver](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/services/ingestion/waku.js)
-
-## Check a reading that has not settled
-
-1. Read `nonce(id)` and `publicKey(id)` on the node’s **active Rollup**. Verify that the device signed under that key and that its action is newer than the stored nonce.
-2. Run `./node gaps` to see missing ranges in the pending queue. If 11 is missing and 12 is queued, republish the original signed action 11. The device’s nonce and signature must match.
-3. Run `./node status` and `./node logs worker` to inspect scheduling, funding or an outstanding SP1 request. `PROVE_INTERVAL_SECONDS` is an operator setting. For a daily schedule set it to `86400` and apply the configuration with `./node start`.
-4. Follow `StateCommitted` or read the meter at a finalized block. A queued action, a successful HTTP response and a fulfilled proof request each precede on-chain settlement.
-
-If an HTTPS batch receives `413`, send smaller groups. The API limits both the JSON body size and the number of actions. A `429` or a transient `503` can be retried with the same signed actions. Back up the database and proofs volume together so the worker can recover paid requests and signed transactions after a restart. [HTTP receiver](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/services/ingestion/http.js) · [Worker recovery](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/services/proving/scheduler.js)
+An application can run its own prover when timely inclusion matters. It then controls which available actions it collects and when it tries to commit them. It still needs access to the signed readings, the registered keys, proving resources and Ethereum. Readers that only need verified totals can use the Rollup without operating a prover. [Building on verified state](applications.md)

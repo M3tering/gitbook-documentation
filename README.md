@@ -37,7 +37,4 @@ One measurement would only describe an event. A sequence of measurements describ
 
 The ambition is to provide a minimal, open primitive from which different energy infrastructures can be assembled: locally, incrementally, and according to the needs of the people who depend on them.
 
-{% content-ref url="developer-docs/v2.0/" %}
-[v2.0](developer-docs/v2.0/)
-{% endcontent-ref %}
-
+Openness also matters when participants disagree or a service goes offline. A cooperative can publish the same signed reading to several networks, keep its own archive and have an independent prover count it. It can choose which Rollup its agreements follow through an ENS name it controls. Other cooperatives can make those decisions for themselves. [Explore the v2 protocol architecture](developer-docs/v2.0/README.md)
