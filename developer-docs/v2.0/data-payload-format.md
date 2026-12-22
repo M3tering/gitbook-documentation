@@ -22,7 +22,7 @@ offset   0         1                        9                       73
          |<---------------------- payload -------------------------->|
 ```
 
-For a lifetime account of 600 mWh, the signed message is `00 0000000000000258` in hexadecimal. The spaces and hexadecimal characters are only a way to display the bytes. A later account of 1,250 mWh includes those 600 mWh. There is no nonce, timestamp or per-reading increment. The signed prefix distinguishes formats so an incompatible encoding can use a different byte. [Signed test vector](https://github.com/M3tering/Prover/blob/60bd7cf4c3d5a0d154bb90216c0f68eb8a1f74fe/fixtures/register.json) · [V1 payload](../v1.0/data-payload-format.md)
+For a lifetime account of 600 mWh, the signed message is `00 0000000000000258` in hexadecimal. The spaces and hexadecimal characters are only a way to display the bytes. A later account of 1,250 mWh includes those 600 mWh. There is no nonce, timestamp or per-reading increment. The signed prefix distinguishes formats so an incompatible encoding can use a different byte. [Signed test vector](https://github.com/M3tering/Prover/blob/4f7cea0505ca257b15973f094a2cafeab01a8920/fixtures/account.json) · [V1 payload](../v1.0/data-payload-format.md)
 
 ### Identity and envelopes
 
@@ -72,4 +72,4 @@ meter  <-- highest retained signed account ------------ gateway
 
 A signed zero requests recovery and cannot advance the Rollup. The gateway checks the active key and returns the original nonzero payload only if it verifies and is at least as high as the onchain account. The meter verifies it using its locally provisioned key, rejects a rollback below any surviving account and persists the value before resuming measurement. A missing reply gives no authority to reset the account.
 
-A valid signature proves origin. If all local state is lost, the meter cannot tell from that signature alone whether a newer account exists. An older valid reply can still cause undercounting. Durable device storage remains the strongest protection against that loss. [Reference recovery checks](https://github.com/M3tering/Console/blob/9178b17ed8f5d9b534a53a7de11fc70965433c16/firmware/register_recovery.h)
+A valid signature proves origin. If all local state is lost, the meter cannot tell from that signature alone whether a newer account exists. An older valid reply can still cause undercounting. Durable device storage remains the strongest protection against that loss. [Reference recovery checks](https://github.com/M3tering/Console/blob/9eac403942389d9c8712c4d82d1c0c080eb72530/firmware/account_recovery.h)
