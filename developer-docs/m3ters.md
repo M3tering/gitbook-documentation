@@ -15,9 +15,13 @@ A M3ter is an ERC-721 identity for a physical metering boundary. The NFT contrac
 
 ## Identity and signing authority
 
-V1 associated the device public key with its M3ter identity and used registration events in SmartWeave evaluation. In v2 the current NFT owner enrolls the full 32-byte Ed25519 public key in each selected Rollup. The registry supports lookup by ID and reverse lookup by registered key. A nonzero key can authorize one ID at a time within a Rollup. The device retains the private signing key. [V1 registration](v1.0/state-evaluation-smartweave.md) · [V2 action domain](v2.0/data-payload-format.md)
+In [v1](v1.0/state-evaluation-smartweave.md), SmartWeave evaluators used registration events to associate a public key with a M3ter. In v2, the current NFT owner enrolls the device’s 32-byte Ed25519 public key on each Rollup they choose. The device keeps its private key. Anyone can look up the active key with `publicKey(id)` or resolve an active key to its meter with `m3terId(key)`.
 
-Rotating or revoking a key preserves the stored Wh and nonce. A transfer of the NFT transfers enrollment authority while leaving the registered key intact until changed. Fork genesis copies accounts and nonces and initializes an empty registry. The owner chooses whether to authorize the same device on the child. [Fork enrollment](v2.0/state-evaluation-rollup.md#forks-and-fork-choice)
+The [signed payload](v2.0/data-payload-format.md#what-the-device-signs) carries the lifetime account and a format byte. The meter ID travels separately. To prevent the same signature from advancing two meters, the Rollup permanently reserves a key for the first ID that used it on that deployment. Revocation disables the key and removes its active reverse lookup. Only its original ID can use it again.
+
+Transferring the NFT changes who can enroll a key. The active key and lifetime account stay in place. Rotating the key or setting it to zero also preserves the account. A replacement device must continue from the same lifetime account to measure subsequent energy correctly.
+
+A [fork](v2.0/state-evaluation-rollup.md#forks-and-fork-choice) inherits the accounts. Key enrollment and reservations start empty. Each owner decides whether to enroll a device on the child. Applications following several Rollups should check that the same key identifies the same metering boundary on each.
 
 ## Physical and contractual attribution
 

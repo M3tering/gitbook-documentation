@@ -1,5 +1,5 @@
 ---
-description: What a meter signs, how its actions reach independent provers and how clients preserve the originals.
+description: The signed lifetime account, delivery to independent provers, archival and device recovery.
 icon: binary
 cover: ../../.gitbook/assets/uplink.png
 coverY: 275.4842924501505
@@ -7,42 +7,69 @@ coverY: 275.4842924501505
 
 # Meter data
 
-A meter action reports an **energy increment**. Its nonce puts that increment in order with the meter’s other actions. The device signs once, so a gateway can batch, relay, archive or resend the action without access to the private key.
+A meter signs its **lifetime account**, the cumulative energy it has measured in milliwatt-hours. Each reading can stand on its own. A gateway can relay, batch, archive and resend the same bytes without holding the meter’s private key.
 
 ## What the device signs
 
-A v2 action occupies 72 bytes. The device signs the first eight binary bytes with Ed25519 and appends the 64-byte signature. Both message fields are unsigned, four-byte integers in big-endian order.
+Format zero uses a **73-byte payload**. The meter signs exactly nine raw bytes with [Ed25519](https://www.rfc-editor.org/rfc/rfc8032#section-5.1) and appends the 64-byte signature. The first byte identifies the format. The next eight encode the lifetime account as an unsigned big-endian integer.
 
 ```text
-offset   0              4               8                         72
-         +--------------+---------------+--------------------------+
-         | nonce        | energy in mWh | Ed25519 signature        |
-         +--------------+---------------+--------------------------+
-         |<------- signed bytes ------->|
+offset   0         1                        9                       73
+         +---------+------------------------+------------------------+
+         | 0x00    | lifetime account (mWh) | Ed25519 signature      |
+         +---------+------------------------+------------------------+
+         |<-------- signed bytes ---------->|
+         |<---------------------- payload -------------------------->|
 ```
 
-For example, `00000001 00000258` encodes nonce 1 and 600 milliwatt-hours (mWh). The space and hex notation are for display. Unlike v1’s signed JSON string, v2 signs the bytes themselves. The enclosing message supplies the M3ter ID. A gateway may append a timestamp, voltage or other telemetry, but the signature authenticates only the nonce and energy increment. An application that bills by time of use needs its own authenticated source of measurement time. [V1 payload](../v1.0/data-payload-format.md) · [RFC 8032, Ed25519](https://www.rfc-editor.org/rfc/rfc8032#section-5.1)
+For a lifetime account of 600 mWh, the signed message is `00 0000000000000258` in hexadecimal. The spaces and hexadecimal characters are only a way to display the bytes. A later account of 1,250 mWh includes those 600 mWh. There is no nonce, timestamp or per-reading increment. The signed prefix distinguishes formats so an incompatible encoding can use a different byte. [Signed test vector](https://github.com/M3tering/Prover/blob/60bd7cf4c3d5a0d154bb90216c0f68eb8a1f74fe/fixtures/register.json) · [V1 payload](../v1.0/data-payload-format.md)
 
-The current M3ter NFT owner registers the device’s full 32-byte public key on the chosen Rollup. Anyone can look up the key by meter ID, or find the ID for a registered key. A prover checks the signature using the registered key and the same strict Ed25519 verification rules as the accounting program. Rotating or revoking a key preserves the meter’s existing account and nonce. The signed bytes name no chain or Rollup, so an owner can enroll the same device on a compatible fork without changing its firmware. [M3ter identity and ERC-721 ownership](../m3ters.md) · [Signature verification](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/lib/src/accounting.rs)
+### Identity and envelopes
+
+A transport envelope can carry the M3ter ID. On first contact a device can instead append its 32-byte public key after the signature, bringing the message to 105 bytes. A gateway can resolve that key with `m3terId(key)`, confirm the association with `publicKey(id)` and remember the route for later messages. Every claimed account must still verify under the active key for that ID. [M3ter identity and key enrollment](../m3ters.md)
+
+The signature covers only the format and account. A relayer can change an envelope without changing the evidence. A timestamp, voltage or other telemetry appended by a gateway needs separate authentication if an agreement relies on it. The signed bytes also omit the chain and Rollup address. This allows a device to serve compatible forks using the same firmware. The [batch proof](state-evaluation-rollup.md#sp1-execution-and-groth16-verification) binds a submission to a particular deployment.
 
 ## Parallel delivery
 
-Publishers and provers choose their paths independently. A publisher can use all three at once. Direct HTTPS reaches a prover at a known URL. Streamr and Waku let a new prover subscribe to meter traffic without requiring publishers to know that prover exists.
+Publishers and provers choose their paths independently. A publisher can use all three concurrently. Direct HTTPS reaches a prover at a known URL. Streamr and Waku let a prover subscribe to meter traffic without individual publishers knowing its address.
 
 ```text
                      +--> HTTPS endpoint ---------> known prover
 publisher / gateway -+--> Streamr action stream --> subscribers
                      +--> Waku action topic ------> subscribers
+                     |
+                     +--> optional archives ------> readers and auditors
 ```
 
-Delivery needs at least one reachable path in common. Streamr peers need the same stream and appropriate permissions. Waku peers need compatible routing and a shared action topic. A managed gateway can use its own configured paths if its central publisher goes offline. Routes that share a gateway or upstream connection can still fail together.
+Delivery requires at least one reachable path in common. Streamr peers need the same stream and appropriate permissions. Waku peers need compatible routing and a shared topic. Deployments can distribute publishing across gateways so a central publisher need not be the only route. Paths that share an upstream connection can still fail together.
 
-Publishers retain pending actions and periodically resend them until the finalized nonce on their chosen Rollup covers them. An HTTP acknowledgement alone is insufficient to retire a reading. A prover can receive several copies or see nonce 43 before 42. It can keep 43 while waiting for 42 from a rebroadcast, a peer or an archive. Each nonce can advance that meter’s account once on a branch. A gap in one meter’s sequence leaves other meters free to advance.
+A publisher can retain the highest valid signed account for each meter and rebroadcast it until the finalized account on its chosen Rollup reaches or exceeds that value. An HTTP acknowledgement confirms only receipt. When a higher authenticated reading arrives, it can replace the pending one for delivery. An archive may still retain both.
 
 ## Archival and recovery
 
-Ethereum stores the accepted total and nonce. Recovering a particular signed reading requires someone to retain its bytes. Clients can keep private copies, publish to **Arweave**, pin to **IPFS**, write to **EthStorage** or upload to **Ethereum Swarm (EthSwarm)**. Each client chooses its own combination and can write to several destinations while publishing to provers. An archive outage need not delay a commitment.
+### Preserving evidence
 
-For a copy to help another prover, that prover must be able to find it. A useful archive indexes batches by meter ID and nonce range and preserves the original bytes. A recipient can then recover a missing action and check its signature. An auditor examining an old commitment also needs the branch, batch boundaries and key used at the time, particularly after key rotation. A content identifier helps check retrieved bytes. Continued access still depends on retention, such as someone maintaining an IPFS pin. [IPFS persistence](https://docs.ipfs.tech/concepts/persistence/)
+Clients choose where to preserve original signed payloads. They can keep private copies, publish to **Arweave**, pin to **IPFS**, write to **EthStorage** or upload to **Ethereum Swarm (EthSwarm)**. Several destinations can operate in parallel. Commitment can proceed while an archive is unavailable.
 
-A Rollup proof covers the change in account state. It contains no archive index or commitment to each individual action. Applications that need exact mWh histories should arrange their own retention and decide who may see the underlying consumption data. Applications interested in the settled totals can read them directly. [Rollup state](state-evaluation-rollup.md)
+An archive can index evidence by meter ID, signing key and lifetime account. Keep the original payload and enough context to establish which key was authorized on the relevant branch. Two identical accounts may have been observed at different times. A content identifier helps check retrieved bytes, while continued access depends on retention such as maintaining an [IPFS pin](https://docs.ipfs.tech/concepts/persistence/).
+
+A Rollup account alone cannot recover the signature, intermediate measurements or the time at which energy was consumed. Applications that need this detail should define their own access, retention and timekeeping rules.
+
+### Recovering a meter after a reboot
+
+Meters should persist their lifetime account across restarts. A prover can reconstruct its view from Ethereum and rebroadcast evidence. A meter may have measured energy that no other participant has seen.
+
+For example, a device may have reached 1,000 kWh while Ethereum shows 980 kWh. Restarting measurement from the onchain account alone would lose the remaining 20 kWh from the device’s running total. The onchain value gives a lower bound.
+
+The reference recovery exchange uses the meter’s own signature to authenticate a saved account.
+
+```text
+meter  -- signed zero account + optional public key --> gateway
+meter  <-- highest retained signed account ------------ gateway
+                 verify locally, then persist
+```
+
+A signed zero requests recovery and cannot advance the Rollup. The gateway checks the active key and returns the original nonzero payload only if it verifies and is at least as high as the onchain account. The meter verifies it using its locally provisioned key, rejects a rollback below any surviving account and persists the value before resuming measurement. A missing reply gives no authority to reset the account.
+
+A valid signature proves origin. If all local state is lost, the meter cannot tell from that signature alone whether a newer account exists. An older valid reply can still cause undercounting. Durable device storage remains the strongest protection against that loss. [Reference recovery checks](https://github.com/M3tering/Console/blob/9178b17ed8f5d9b534a53a7de11fc70965433c16/firmware/register_recovery.h)
