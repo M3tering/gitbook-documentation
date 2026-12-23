@@ -30,9 +30,9 @@ signed account ---> direct Ed25519 verification -----------+
 
 The batch rules run as a Rust program, called the *guest*, inside the [SP1 zkVM](https://github.com/succinctlabs/sp1). Developers can review and test the rules as ordinary code. SP1 proves execution of the compiled RISC-V program, so the protocol needs no custom arithmetic circuit for its metering logic.
 
-The guest checks the signed format, nonzero accounts, meter ID bounds, strict ordering and Ed25519 signatures. A prover normally chooses the highest valid account it has seen for each meter. The proof establishes that the selected claims are authentic. It cannot establish that the prover saw every reading or chose the highest one in existence. A higher reading remains independently usable.
+The guest checks the signed format, nonzero accounts, meter ID bounds, strict ordering and Ed25519 signatures. A prover normally chooses the highest valid account it has seen for each meter. The proof establishes that the selected claims are authentic. 
 
-Two kinds of keys serve different purposes. The meter’s public key authenticates a reading. The **program verification key** selects the guest whose execution the Rollup accepts. The Rollup reconstructs a digest from the chain ID, its own address, the ordered claims and the current keys for every claimed meter. It verifies the Groth16-wrapped SP1 proof against that digest and the program key. Verification failure reverts the entire transaction. Groth16 verification uses Ethereum’s BN254 precompiles and relies on a trusted setup. [Guest](https://github.com/M3tering/Prover/blob/4f7cea0505ca257b15973f094a2cafeab01a8920/program/src/main.rs) · [Groth16](https://eprint.iacr.org/2016/260) · [EIP-196](https://eips.ethereum.org/EIPS/eip-196) · [EIP-197](https://eips.ethereum.org/EIPS/eip-197)
+Two kinds of keys serve different purposes. The meter’s public key authenticates a reading. The **program verification key** selects the guest whose execution the Rollup accepts. The Rollup reconstructs a digest from the chain ID, its own address, the ordered claims and the current keys for every claimed meter. It verifies the Groth16-wrapped SP1 proof against that digest and the program key. Verification failure reverts the entire transaction. [Guest](https://github.com/M3tering/Prover/blob/4f7cea0505ca257b15973f094a2cafeab01a8920/program/src/main.rs)
 
 ## Concurrent updates
 
@@ -49,11 +49,9 @@ Suppose a direct submission advances meter 33 while a batch is being proved. All
 
 The proof still advances meters 32 and 35. With unchanged signing keys, overlapping valid claims converge to the same account values in either order. If every claim is already covered, a valid batch succeeds without a storage update or event.
 
-A change to a **claimed key** affects proof validity even if the corresponding account has already advanced. A proof made under the old key fails while the active key differs. Rotating an omitted meter’s key has no effect on that proof.
+A change to a meter's **public key** affects proof validity even if the corresponding account has already advanced. A proof made under the old key fails while the active key differs. Rotating an omitted meter’s key has no effect on that proof.
 
 ## What Ethereum writes
-
-Four consecutive meter IDs share a 32-byte word. Each lifetime account occupies an unsigned 64-bit lane. The maximum is 18,446,744,073,709,551,615 mWh. An erroneously signed high account can prevent smaller readings from advancing state, even after key rotation.
 
 ```text
 word 8       most significant                       least significant
@@ -63,7 +61,7 @@ word 8       most significant                       least significant
 lane               3            2            1            0
 ```
 
-For direct reads, use `account(id)`. For bulk reads, the slot is the integer quotient of `id / 4`. Shift `words(slot)` right by `64 * (id % 4)` bits and take the low 64 bits. A slot at or above the array length represents zero. Check `wordCount()` before calling the array getter. Offchain readers comparing several accounts should read at the same Ethereum block.
+Four consecutive meter IDs share a 32-byte word. Each lifetime account occupies an unsigned 64-bit lane. The maximum is 18,446,744,073,709,551,615 mWh. For direct reads, use `account(id)`. For bulk reads, the slot is the integer quotient of `id / 4`. Shift `words(slot)` right by `64 * (id % 4)` bits and take the low 64 bits. A slot at or above the array length represents zero. Check `wordCount()` before calling the array getter. Offchain readers comparing several accounts should read at the same Ethereum block.
 
 **Indexers should use the event.** Batch calldata contains claims, with zero for omitted meters. When any account advances, `StateCommitted(bytes updates)` contains the complete resulting words for all submitted slots. In the example, the event includes 250 and 300 for meters 33 and 34. Applying the calldata as a replacement would corrupt both accounts. A successful direct update also emits its full resulting word. [Rollup contract](https://github.com/M3tering/Rollup/blob/db1a07f7ff811a334cabdd645da9e9a24b65d753/src/Rollup.sol)
 
@@ -96,16 +94,14 @@ parent Rollup ---- snapshot block ------------------> parent updates
                               empty key registry
 ```
 
-Each NFT owner chooses whether to enroll a device on the child. An owner may reuse its signing key or enroll a new one. Revoking the parent key separately stops new readings from advancing that meter there while the key remains unset. A fork copies one checkpoint. Later parent updates stay on the parent, although eligible signed readings can also be submitted to the child.
-
-A compatible parent must use the same account representation. Earlier words that combined whole watt-hours and a nonce cannot be interpreted as four lifetime accounts in mWh. A format marker alone cannot establish that a parent implements the expected rules.
+Each NFT owner chooses whether to enroll a device on the child. An owner may reuse its signing key or enroll a new one. Revoking the parent key separately stops new readings from advancing that meter there while the key remains unset. A fork copies one checkpoint. Later parent updates stay on the parent, although eligible signed readings can also be submitted to the child. A compatible parent must use the same account representation. A format marker alone cannot establish that a parent implements the expected rules.
 
 <details>
 <summary>How the child authenticates its starting state</summary>
 
 The genesis program checks an Ethereum account proof for the parent and reconstructs its storage trie. Matching the historical storage root establishes that the exported words are complete, including gaps. The proof binds the parent address, block hash, array length and hash of the indexed nonzero words. The reference prover obtains the account proof through `eth_getProof`.
 
-The constructor checks the block hash with `BLOCKHASH` or, where available, the EIP-2935 history contract. The latter covers up to 8,191 ancestor blocks. All imported words must fit in one deployment transaction, including its gas and initcode limits. [Genesis program](https://github.com/M3tering/Prover/blob/4f7cea0505ca257b15973f094a2cafeab01a8920/genesis/src/lib.rs) · [Fork constructor](https://github.com/M3tering/Rollup/blob/db1a07f7ff811a334cabdd645da9e9a24b65d753/src/ForkRollup.sol) · [EIP-1186](https://eips.ethereum.org/EIPS/eip-1186) · [EIP-2935](https://eips.ethereum.org/EIPS/eip-2935) · [EIP-3860](https://eips.ethereum.org/EIPS/eip-3860)
+The constructor checks the block hash with `BLOCKHASH` or, where available, the EIP-2935 history contract. The latter covers up to 8,191 ancestor blocks. Current implementation requires all imported words must fit in one deployment transaction, including its gas and initcode limits. [Genesis program](https://github.com/M3tering/Prover/blob/4f7cea0505ca257b15973f094a2cafeab01a8920/genesis/src/lib.rs) · [Fork constructor](https://github.com/M3tering/Rollup/blob/db1a07f7ff811a334cabdd645da9e9a24b65d753/src/ForkRollup.sol) · [EIP-1186](https://eips.ethereum.org/EIPS/eip-1186) · [EIP-2935](https://eips.ethereum.org/EIPS/eip-2935) · [EIP-3860](https://eips.ethereum.org/EIPS/eip-3860)
 
 </details>
 
