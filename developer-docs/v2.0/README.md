@@ -15,7 +15,7 @@ The unit of state in v2 is the **lifetime account** of a meter. It measures cumu
 
 [V1](../v1.0/state-evaluation-smartweave.md) established device identity and signed measurements. SmartWeave evaluators replayed Arweave interactions alongside registration and payment events to calculate the state of a power purchase agreement. V2 makes the underlying meter account available during Ethereum contract execution. Many agreements can read the same account and apply different rules to it.
 
-Earlier v2 designs added signed energy increments in nonce order. A missing increment could hold back every later reading. **Dénoncer** moves accumulation to the meter. Each signed account already includes the energy measured up to that point. A higher account can advance the Rollup even when intermediate readings never arrive.
+Earlier designs added signed energy increments in nonce order. A missing increment could hold back every later reading. V2 moves accumulation to the meter. Each signed account already includes the energy measured up to that point. A higher account can advance the Rollup even when intermediate readings never arrive.
 
 ```text
 V1   Arweave interactions + EVM events --> SmartWeave --> agreement state
