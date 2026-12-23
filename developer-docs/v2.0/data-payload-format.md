@@ -7,7 +7,7 @@ coverY: 275.4842924501505
 
 # Meter data
 
-A meter signs its **lifetime account**, the cumulative energy it has measured in milliwatt-hours. Each reading can stand on its own. A gateway can relay, batch, archive and resend the same bytes without holding the meter’s private key.
+A meter signs its **lifetime account**, the cumulative energy it has measured in milliwatt-hours. There is no nonce, timestamp or per-reading increment. The signed prefix distinguishes formats so an incompatible encoding can use a different byte. [Signed test vector](https://github.com/M3tering/Prover/blob/4f7cea0505ca257b15973f094a2cafeab01a8920/fixtures/account.json) · [V1 payload](../v1.0/data-payload-format.md). A node can relay, batch, archive and resend the same bytes without holding the meter’s private key.
 
 ## Format zero; 73-byte payload.
 
@@ -22,7 +22,7 @@ offset   0         1                        9                       73
 
 The meter signs exactly nine raw bytes with [Ed25519](https://www.rfc-editor.org/rfc/rfc8032#section-5.1) and appends the 64-byte signature. The first byte identifies the format. The next eight encode the lifetime account as an unsigned big-endian integer.
 
-For a lifetime account of 600 mWh, the signed message is `00 0000000000000258` in hexadecimal. The spaces and hexadecimal characters are only a way to display the bytes. A later account of 1,250 mWh includes those 600 mWh. There is no nonce, timestamp or per-reading increment. The signed prefix distinguishes formats so an incompatible encoding can use a different byte. [Signed test vector](https://github.com/M3tering/Prover/blob/4f7cea0505ca257b15973f094a2cafeab01a8920/fixtures/account.json) · [V1 payload](../v1.0/data-payload-format.md)
+For a lifetime account of 600 mWh, the signed message is `00 0000000000000258` in hexadecimal. The spaces and hexadecimal characters are only a way to display the bytes. A later account of 1,250 mWh includes those earlier 600 mWh. 
 
 ### Identity and envelopes
 
