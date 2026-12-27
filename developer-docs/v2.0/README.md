@@ -9,7 +9,7 @@ coverY: -67.4265339626058
 
 M3tering aims to be the **cryptographic world meter**. Ethereum gives applications a shared computer. M3tering gives those applications a common way to verify how much energy a particular meter has reported.
 
-The unit of state in v2 is the **lifetime account** of a meter. The meter signs cumulative energy in milliwatt-hours (mWh). The Ethereum Rollup keeps the highest authenticated total accepted for that meter in whole watt-hours (Wh). A reading can advance the account whenever it crosses another Wh boundary.
+The unit of state in v2 is the **lifetime account** of a meter. The meter signs cumulative energy in milliwatt-hours (mWh). The Ethereum Rollup keeps the highest authenticated total accepted for that meter, rounded down to a multiple of 256 mWh. A reading can advance the account whenever it crosses another 256 mWh boundary.
 
 ## From v1 to v2
 
@@ -36,9 +36,9 @@ V2   signed lifetime accounts
 
 ## Why repeated readings are safe
 
-Suppose a meter reports 600, 1,250, 900 and 1,250 mWh in arrival order. The highest signed total is **1,250 mWh**. It already includes the first 600. The onchain account advances from zero to **1 Wh**. Neither the delayed 900 nor the repeated 1,250 adds energy. When the meter reaches 2,000 mWh, the account advances to 2 Wh.
+Suppose a meter reports 600, 1,250, 900 and 1,250 mWh in arrival order. The highest signed total is **1,250 mWh**. It already includes the first 600. The onchain account reaches **1,024 mWh** (four counts of 256 mWh). Neither the delayed 900 nor the repeated 1,250 adds energy. When the meter reaches 2,000 mWh, the account advances to 1,792 mWh.
 
-Rounding applies to the lifetime total. Fractional energy carries forward in the meter even across thousands of commitments. At any one accepted reading, the difference due to rounding alone is less than 1 Wh. Delivery delays or missing evidence can create a larger difference.
+Rounding applies to the lifetime total. Fractional energy carries forward in the meter even across thousands of commitments. At any one accepted reading, the difference due to rounding alone is at most 255 mWh. Delivery delays or missing evidence can create a larger difference.
 
 This lets publishers send the same evidence over several paths. A new prover can start with the Rollup and fresh or rebroadcast readings. It needs no private history of previously counted messages. Applications that need a measurement history can retain the original signed data independently.
 
