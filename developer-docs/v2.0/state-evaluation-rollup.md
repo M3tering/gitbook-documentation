@@ -44,7 +44,7 @@ Ethereum header --> state root --> Rollup storage root --> meter keys
                   +------------ SP1 public digest <------------+
 ```
 
-The Rollup resolves the canonical block hash from the anchor height. Ethereum’s `BLOCKHASH` covers the previous 256 blocks and the [EIP-2935 history contract](https://eips.ethereum.org/EIPS/eip-2935) extends the window to 8,191 ancestor blocks. The Rollup reconstructs the digest from the chain ID, its own address, the block hash and the ordered claims. It verifies the Groth16-wrapped SP1 proof against that digest and the program key. A missing anchor or failed verification reverts the entire transaction. The header, storage paths, keys and signatures stay off the batch calldata. [Guest](https://github.com/M3tering/Prover/blob/881b1fe4e9ccb9f3bdc8efb33189490bb300724c/program/src/main.rs)
+The Rollup resolves the canonical block hash from the anchor height. Ethereum’s `BLOCKHASH` covers the previous 256 blocks and the [EIP-2935 history contract](https://eips.ethereum.org/EIPS/eip-2935) extends the window to 8,191 ancestor blocks. The Rollup reconstructs the digest from the chain ID, its own address, the block hash and the ordered claims. It verifies the Groth16-wrapped SP1 proof against that digest and the program key. A missing anchor or failed verification reverts the entire transaction. The header, storage paths, keys and signatures stay off the batch calldata. [Guest](https://github.com/M3tering/Prover/blob/bb2cab449e54448e7b0a1fb5b1a3a864d7f5c366/program/src/main.rs)
 
 ## Concurrent updates
 
@@ -92,7 +92,7 @@ Use exact integer arithmetic. In Solidity, widen the extracted count to `uint64`
 
 Each changed word shares one storage read and write across its claimed meters. Under [EIP-8038](https://eips.ethereum.org/EIPS/eip-8038) these operations consume regular gas. Creating a new storage entry also consumes state gas under [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037). A batch of first readings can therefore cost considerably more than one updating the same number of existing accounts.
 
-**Indexers should use the event.** Batch calldata contains claims, with zero for omitted meters. When any account advances, `StateCommitted(bytes updates)` contains the complete resulting words for all submitted slots. In the example, the event includes 250 and 300 for meters 33 and 34. Applying the calldata as a replacement would corrupt both accounts. Each event record contains a four-byte slot and a full 32-byte word. A successful direct update also emits its full resulting word. Track `KeyChanged` separately or reread the word to observe checkpoint changes between commitments. [Rollup contract](https://github.com/M3tering/Rollup/blob/b81239eab13fd236265aa4654e89bb8515bfeb59/src/Rollup.sol)
+**Indexers should use the event.** Batch calldata contains claims, with zero for omitted meters. When any account advances, `StateCommitted(bytes updates)` contains the complete resulting words for all submitted slots. In the example, the event includes 250 and 300 for meters 33 and 34. Applying the calldata as a replacement would corrupt both accounts. Each event record contains a four-byte slot and a full 32-byte word. A successful direct update also emits its full resulting word. Track `KeyChanged` separately or reread the word to observe checkpoint changes between commitments. [Rollup contract](https://github.com/M3tering/Rollup/blob/0164e50565cab943cd6a868da4c2cfd1b4ba5f65/src/Rollup.sol)
 
 <details>
 <summary>Exact batch encoding for implementers</summary>
@@ -106,30 +106,36 @@ record = slot[4] || lane3[7] || lane2[7] || lane1[7] || lane0[7]
 digest = keccak256(chainId[32] || rollup[20] || anchorHash[32] || records)
 ```
 
-The checkpoint comes from Ethereum storage. A prover cannot overwrite it through the claims. [Statement encoding](https://github.com/M3tering/Prover/blob/881b1fe4e9ccb9f3bdc8efb33189490bb300724c/lib/src/transition.rs) · [Encoding fixture](https://github.com/M3tering/Prover/blob/881b1fe4e9ccb9f3bdc8efb33189490bb300724c/fixtures/encoding.json)
+The checkpoint comes from Ethereum storage. A prover cannot overwrite it through the claims. [Statement encoding](https://github.com/M3tering/Prover/blob/bb2cab449e54448e7b0a1fb5b1a3a864d7f5c366/lib/src/transition.rs) · [Encoding fixture](https://github.com/M3tering/Prover/blob/bb2cab449e54448e7b0a1fb5b1a3a864d7f5c366/fixtures/encoding.json)
 
 </details>
 
 ## Forks and fork choice
 
-Anyone can deploy a child Rollup from a compatible parent’s lifetime accounts at a particular Ethereum block. A separate SP1 *genesis* program proves the snapshot is complete. The child verifies this proof and installs the accounts in its constructor. The parent stays live. No protocol role can require other participants to adopt the child.
+Anyone can fork a Rollup at a particular Ethereum block. A separate SP1 *genesis* program authenticates the parent’s storage at that block. The child defines how to import the snapshot and which rules govern subsequent updates. The parent stays live and has no approval or veto over the fork.
 
 ```text
 parent Rollup ---- snapshot block ------------------> parent updates
                          |
+                  authenticated words
+                         |
                          +--> child genesis --------> child updates
-                              same lifetime accounts
+                              import rule             child proof rules
                               empty key registry
 ```
 
-Each NFT owner chooses whether to enroll a device on the child. An owner may reuse its signing key or enroll a new one. Revoking the parent key separately stops new readings from advancing that meter there while the key remains unset. A fork copies accounts at one snapshot block. Later parent updates stay on the parent, although eligible signed readings can also be submitted to the child. A compatible parent must use the same format, lane width and account unit. Importing a whole-Wh count of 100 without conversion would change 100,000 mWh into 25,600 mWh. The fork constructor rejects incompatible parents. A format marker alone cannot establish that a parent implements the expected rules.
+A child can adopt a new payload format, signature algorithm or proving system while preserving the original accounts. It can also change the account unit. These choices are independent of the proof that the snapshot came from the parent.
+
+**Equal bytes can represent different amounts of energy.** Suppose a parent stores 100 counts of 1 Wh. The reference child clears the checkpoint and copies the four 56-bit counts unchanged. At 256 mWh per count, its getter would return 25,600 mWh. To preserve the parent’s 100,000 mWh as closely as possible without rounding up, a different child could import 390 counts (99,840 mWh). Its constructor or a verified migration program would define the conversion, rounding and overflow rules. A genesis proof over the original words alone cannot establish that the child preserved their meaning.
+
+**Adoption is independent.** The reference child starts with no signing keys or reservations. Each M3ter NFT owner chooses whether to enroll a device and which key to authorize. Revoking the parent key separately stops new readings from advancing that meter there while the key remains unset. Applications choose which branch to recognize. Creating a child gives its operator no control over the parent, its keys or an application's fork choice. Later parent updates stay on the parent, although eligible signed readings can also be submitted to the child.
 
 <details>
 <summary>How the child authenticates its starting state</summary>
 
-The genesis program checks an Ethereum account proof for the parent and reconstructs its storage trie. Matching the historical storage root establishes that the exported words are complete, including gaps. The proof binds the parent address, block hash, array length and hash of the indexed nonzero words. The reference prover obtains the account proof through `eth_getProof`.
+The genesis program checks an Ethereum account proof for the parent and reconstructs its storage trie. Matching the historical storage root establishes that the exported words are complete, including gaps. The proof binds the parent address, block hash, array length and hash of the indexed nonzero words. The reference prover obtains the account proof through `eth_getProof`. The reference guest reads a dynamic array rooted at storage slot 0. A different parent storage structure may require a different snapshot extractor and genesis program. No live parent getter is required.
 
-The constructor checks the block hash with `BLOCKHASH` or, where available, the EIP-2935 history contract. The latter covers up to 8,191 ancestor blocks. After verifying the original parent words, the constructor clears the parent key checkpoints. The child starts with its own signing authority. All imported words must fit one deployment transaction within the gas and initcode limits. [Genesis program](https://github.com/M3tering/Prover/blob/881b1fe4e9ccb9f3bdc8efb33189490bb300724c/genesis/src/lib.rs) · [Fork constructor](https://github.com/M3tering/Rollup/blob/b81239eab13fd236265aa4654e89bb8515bfeb59/src/ForkRollup.sol) · [EIP-1186](https://eips.ethereum.org/EIPS/eip-1186) · [EIP-2935](https://eips.ethereum.org/EIPS/eip-2935) · [EIP-3860](https://eips.ethereum.org/EIPS/eip-3860)
+The constructor checks the block hash with `BLOCKHASH` or, where available, the EIP-2935 history contract. The latter covers up to 8,191 ancestor blocks. After verifying the original parent words, the constructor clears the parent key checkpoints. The child starts with its own signing authority. All imported words must fit one deployment transaction within the gas and initcode limits. [Genesis program](https://github.com/M3tering/Prover/blob/bb2cab449e54448e7b0a1fb5b1a3a864d7f5c366/genesis/src/lib.rs) · [Fork constructor](https://github.com/M3tering/Rollup/blob/0164e50565cab943cd6a868da4c2cfd1b4ba5f65/src/ForkRollup.sol) · [EIP-1186](https://eips.ethereum.org/EIPS/eip-1186) · [EIP-2935](https://eips.ethereum.org/EIPS/eip-2935) · [EIP-3860](https://eips.ethereum.org/EIPS/eip-3860)
 
 </details>
 
@@ -137,7 +143,7 @@ The constructor checks the block hash with `BLOCKHASH` or, where available, the 
 
 An application can pin a chain and Rollup address, follow a community’s ENS name or publish its choice under a name it controls. An immutable contract can follow a fork by resolving its chosen name whenever it reads state. Resolving once during deployment fixes the original address. Whoever controls the ENS record can redirect its followers. An onchain application needs resolution on its execution chain or a result the contract can authenticate. [ERC-137, ENS](https://eips.ethereum.org/EIPS/eip-137) · [ERC-3668, offchain lookups](https://eips.ethereum.org/EIPS/eip-3668)
 
-Before adopting a child, check the parent, snapshot block, code, verifier and who can change the accepted program. The reference contract allows its deployer to change the program key on Sepolia for testing. A genesis proof establishes where a child began. The child’s code determines what it can accept next.
+Before adopting a child, check the parent, snapshot block, import rule, account units, getter semantics, verifier and who can change the accepted program. An immutable application following ENS still needs a compatible interface and accounting semantics at the resolved address. The reference contract allows its deployer to change the program key on Sepolia for testing. A genesis proof establishes where a child began. The child’s code determines what it can accept next.
 
 ### Settling across a fork
 

@@ -21,7 +21,7 @@ The [signed payload](v2.0/data-payload-format.md#what-the-device-signs) carries 
 
 Transferring the NFT changes who can enroll a key. The active key and lifetime account stay in place. Rotating the key or setting it to zero also preserves the account. A rotation or revocation also [checkpoints the shared word](v2.0/state-evaluation-rollup.md#concurrent-updates) so an older proof cannot override the change. A replacement device must continue from the same lifetime account to measure subsequent energy correctly.
 
-A [fork](v2.0/state-evaluation-rollup.md#forks-and-fork-choice) inherits the accounts. Key enrollment and reservations start empty. Each owner decides whether to enroll a device on the child. Applications following several Rollups should check that the same key identifies the same metering boundary on each.
+A [fork](v2.0/state-evaluation-rollup.md#forks-and-fork-choice) defines how it imports the parent’s accounts. The reference child starts with an empty key registry and no reservations. Each owner decides whether to enroll a device on the child. Applications following several Rollups should check that the same key identifies the same metering boundary on each.
 
 ## Physical and contractual attribution
 
