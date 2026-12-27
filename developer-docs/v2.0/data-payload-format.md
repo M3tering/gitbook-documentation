@@ -7,9 +7,9 @@ coverY: 275.4842924501505
 
 # Meter data
 
-A meter signs its **lifetime account**, the cumulative energy it has measured in milliwatt-hours. There is no nonce, timestamp or per-reading increment. The signed prefix distinguishes formats so an incompatible encoding can use a different byte. [Signed test vector](https://github.com/M3tering/Prover/blob/4f7cea0505ca257b15973f094a2cafeab01a8920/fixtures/account.json) · [V1 payload](../v1.0/data-payload-format.md). A node can relay, batch, archive and resend the same bytes without holding the meter’s private key.
+A meter signs its **lifetime account**, the cumulative energy it has measured in milliwatt-hours. There is no nonce, timestamp or per-reading increment. The signed prefix distinguishes formats so an incompatible encoding can use a different byte. [Signed test vector](https://github.com/M3tering/Prover/blob/64ea608b5688ea03961c436ea09b3997fee46340/fixtures/account.json) · [V1 payload](../v1.0/data-payload-format.md). A node can relay, batch, archive and resend the same bytes without holding the meter’s private key.
 
-## Format zero; 73-byte payload.
+## What the device signs
 
 ```text
 offset   0         1                        9                       73
@@ -22,15 +22,15 @@ offset   0         1                        9                       73
 
 The meter signs exactly nine raw bytes with [Ed25519](https://www.rfc-editor.org/rfc/rfc8032#section-5.1) and appends the 64-byte signature. The first byte identifies the format. The next eight encode the lifetime account as an unsigned big-endian integer.
 
-For a lifetime account of 600 mWh, the signed message is `00 0000000000000258` in hexadecimal. The spaces and hexadecimal characters are only a way to display the bytes. A later account of 1,250 mWh includes those earlier 600 mWh. 
+For a lifetime account of 600 mWh, the signed message is `00 0000000000000258` in hexadecimal. The spaces and hexadecimal characters are only a way to display the bytes. A later account of 1,250 mWh includes those earlier 600 mWh. A relayer preserves all 73 bytes. The conversion to whole Wh happens only when evaluating a claim.
 
 ### Identity and envelopes
 
-On first contact a device can append its 32-byte public key after the signature, bringing the message to 105 bytes. A node can resolve that key with `m3terId(key)`, confirm the association with `publicKey(id)` and remember the route for later messages. Every energy account must still verify under the active key for that ID. [M3ter identity and key enrollment](../m3ters.md). A relayer can add an envelope without changing the evidence. A timestamp, voltage or other telemetry appended by a relayer. The [batch proof](state-evaluation-rollup.md#sp1-execution-and-groth16-verification) binds the submitted signed bytes to a particular deployment (ie chain and Rollup address), thus allowing the meter payload to be minimal and compatible across forks without changes to the firmware.
+On first contact a device can append its 32-byte public key after the signature, bringing the message to 105 bytes. A node can resolve that key with `m3terId(key)`, confirm the association with `publicKey(id)` and remember the route for later messages. Every energy account must still verify under the active key for that ID. [M3ter identity and key enrollment](../m3ters.md). A relayer can add an envelope without changing the evidence. Appended telemetry such as a timestamp or voltage is outside the meter signature. The [batch proof](state-evaluation-rollup.md#sp1-execution-and-groth16-verification) binds each whole-Wh claim to a chain and Rollup address. The same signed payload can support a claim on another fork if the key is authorized there.
 
 ## Parallel delivery
 
-Nodes on the protocol choose where to publish and subscribe to payload data. A publisher can use all multiple paths concurrently. Direct HTTPS reaches a prover at a known URL. Streamr and Waku let a prover subscribe to meter traffic without individual publishers knowing its address.
+Nodes on the protocol choose where to publish and subscribe to payload data. A publisher can use multiple paths concurrently. Direct HTTPS reaches a prover at a known URL. Streamr and Waku let a prover subscribe to meter traffic without individual publishers knowing its address.
 
 ```text
                      +--> HTTPS endpoint ---------> known prover
@@ -42,7 +42,7 @@ publisher / gateway -+--> Streamr action stream --> subscribers
 
 Delivery requires at least one reachable path in common. Streamr peers need the same stream and appropriate permissions. Waku peers need compatible routing and a shared topic. Deployments can distribute publishing across gateways so a central publisher need not be the only route. Paths that share an upstream connection can still fail together.
 
-A publisher can retain the highest valid signed account for each meter and rebroadcast it until the finalized account on its chosen Rollup reaches or exceeds that value. When a higher authenticated reading arrives, it can replace the pending one for delivery. An archive may still retain both.
+A publisher can retain the highest valid signed account for each meter and rebroadcast it until the finalized account on its chosen Rollup reaches or exceeds the signed total divided by 1,000 and rounded down. When a higher authenticated reading arrives, it can replace the pending one for delivery. Settling a claim ends the need to rebroadcast it. The original signed reading can still support recovery and archival.
 
 ## Archival and recovery
 
@@ -67,7 +67,7 @@ meter  <-- highest retained signed account ------------ gateway
                  verify locally, then persist
 ```
 
-A signed zero requests recovery and cannot advance the Rollup. The gateway checks the active key and returns the original nonzero payload only if it verifies and is at least as high as the onchain account. The meter verifies it using its locally provisioned key, rejects a rollback below any surviving account and persists the value before resuming measurement. A missing reply gives no authority to reset the account.
+A signed zero requests recovery and cannot advance the Rollup. The gateway checks the active key and returns the original nonzero payload only if it verifies and its mWh total is at least 1,000 times the onchain Wh account. For example, 23,999 signed mWh can restore a meter whose onchain account is 23 Wh. A 24 Wh account rules out that reply. The meter verifies it using its locally provisioned key, rejects a rollback below any surviving account and persists the value before resuming measurement. A missing reply gives no authority to reset the account.
 
-A valid signature proves origin. If all local state is lost, the meter cannot tell from that signature alone whether a newer account exists. An older valid reply can still cause undercounting. Durable device storage remains the strongest protection against that loss. [Reference recovery checks](https://github.com/M3tering/Console/blob/9eac403942389d9c8712c4d82d1c0c080eb72530/firmware/account_recovery.h)
+A valid signature proves origin. If all local state is lost, the meter cannot tell from that signature alone whether a newer account exists. An older valid reply can still cause undercounting. Durable device storage remains the strongest protection against that loss. [Reference recovery checks](https://github.com/M3tering/Console/blob/b365303e7985ad9d8cfedd18e95508058c82e969/firmware/account_recovery.h)
 </details>

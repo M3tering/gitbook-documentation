@@ -23,7 +23,7 @@ A home imports electricity from a network and exports electricity from its solar
 
 ## From measurements to agreements
 
-In v2, each meter signs its **lifetime account**, the cumulative energy it has measured in milliwatt-hours (mWh). On Ethereum, the Rollup keeps the highest authenticated account accepted for that meter. An agreement can compare two account values to calculate how much energy was supplied, consumed or stored. The agreement determines who pays whom and at what price.
+In v2, each meter signs its **lifetime account**, the cumulative energy it has measured in milliwatt-hours (mWh). On Ethereum, the Rollup keeps the highest authenticated account accepted for that meter in whole watt-hours (Wh). An agreement can compare two account values to calculate how much energy was supplied, consumed or stored. The agreement determines who pays whom and at what price.
 
 A solar installation might start by supplying several homes. A shop adds a generator. A clinic adds storage that receives priority during an outage. At each step, the participants can establish new agreements while continuing to use the same meter accounts.
 
