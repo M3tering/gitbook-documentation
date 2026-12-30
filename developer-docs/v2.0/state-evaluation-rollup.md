@@ -1,5 +1,5 @@
 ---
-description: How Ethereum verifies lifetime accounts, merges concurrent claims and lets applications choose a fork.
+description: How independent participants establish a shared energy account on Ethereum and choose which Rollup to follow.
 icon: terminal
 cover: ../../.gitbook/assets/bafybeig7vgexhnre4doaqowyrhppq4mxrmy5h2kteaur73jakskhx7gcaq.png
 coverY: 293.97326058923727
@@ -7,32 +7,42 @@ coverY: 293.97326058923727
 
 # Rollup state
 
-On a chosen Rollup, `account(id)` returns a meter’s **lifetime account** in milliwatt-hours (mWh), rounded down to a multiple of 256 mWh. A fresh account starts at zero. Each accepted update keeps the greater of the stored account and the authenticated claim for that meter. Both submission paths verify the original signed mWh total and store the upper 56 bits. The getter restores the scale by multiplying by 256. An application can subtract two getter values on the same branch to measure the settled increase directly in mWh.
+**What is the highest authenticated account accepted for this M3ter?** A Rollup gives independent applications a common answer on Ethereum. Each application can apply its own agreement to that value and participate in keeping it current.
+
+A fresh account starts at zero. Each update keeps the greater of the existing account and the eligible claim for that meter. The contract returns the settled value in milliwatt-hours through `account(id)`. Subtracting two values on the same branch gives the settled increase. Applications should read finalized state before making irreversible decisions.
 
 ## Two ways to advance an account
 
-Anyone with a [signed payload](data-payload-format.md#what-the-device-signs) can pay to submit it. The M3ter NFT owner controls which key can sign for the meter. Relaying that evidence requires no special role.
+The [M3ter owner](../m3ters.md) controls signing authority. Anyone holding valid [signed evidence](data-payload-format.md#what-the-device-signs) can pay to submit it. A device does not need an Ethereum wallet, a relationship with a particular prover or permission from an operator to have a reading included.
 
-* **Direct submission.** A relayer calls `submitReading(id, message, r, s)`. The Rollup checks the nine-byte message and verifies the Ed25519 signature on Ethereum using the active key. The two 32-byte signature halves follow their original wire order. The call reverts unless the account strictly increases. This path remains available when no batch prover includes a reading.
-* **Batch submission.** An independent prover selects one authenticated claim per meter and submits a proof with the packed claims through `commitState(anchor, updates, proof)`. Many meters share the cost of Ethereum proof verification. A prover can choose any subset of meters that fits its proving resources and the transaction gas limit.
+* **Direct submission.** Ethereum verifies one Ed25519 signature against the currently active key. A direct submission must strictly advance the settled account. An application can take this path whenever it has the evidence, including when a prover omits it.
+* **Batch submission.** A prover selects one authenticated total per participating meter and proves the claims together. Many meters share the cost of verification. Anyone can operate a prover, choose which eligible readings to include and submit the proof.
 
 ```text
-signed accounts --> SP1 guest --> Groth16 verification ----+
-                                                          |
-signed account ---> direct Ed25519 verification -----------+
-                                                          v
-                                         keep the higher account per meter
-                                                          |
-                                           Ethereum storage and events
+signed accounts --> SP1 execution --> Groth16 proof -----+
+                                                         |
+signed account ---> direct Ed25519 verification ----------+
+                                                         v
+                                          keep the higher total
+                                              for each meter
+                                                         |
+                                                         v
+                                             state and events
 ```
+
+A prover can delay a reading or choose a smaller valid total. Other participants can submit stronger evidence independently. A proof establishes the validity of the claims it covers. It makes no claim that the prover saw every reading or chose the highest one in existence.
 
 ## SP1 execution and Groth16 verification
 
-The batch rules run as a Rust program, called the *guest*, inside the [SP1 zkVM](https://github.com/succinctlabs/sp1). Developers can review and test the rules as ordinary code. SP1 proves execution of the compiled RISC-V program, so the protocol needs no custom arithmetic circuit for its metering logic.
+The batch rules run inside the [SP1 zero-knowledge virtual machine](https://github.com/succinctlabs/sp1). A program called the *guest* checks the evidence. SP1 proves execution of that program, so the metering rules can be expressed in ordinary software without designing a custom arithmetic circuit for each rule. A [Groth16](https://eprint.iacr.org/2016/260) proof lets Ethereum verify the result succinctly.
 
-Two kinds of keys serve different purposes. A meter’s public key authenticates a reading. The **program verification key** selects the guest whose execution the Rollup accepts.
+Two keys serve different purposes. A meter’s public key authenticates a reading. The program verification key identifies the computation a particular Rollup accepts. Independent provers can choose their own networking, archives and selection policies. To submit to the same Rollup they must produce proofs accepted by its verifier for the same program and public statement.
 
-A prover chooses a recent Ethereum block as the **anchor** and obtains [EIP-1186 storage proofs](https://eips.ethereum.org/EIPS/eip-1186) for the enrolled keys. The guest checks the Rollup account against the state root in the block header and each key against the Rollup’s storage root. It verifies the meter signatures, format, ID bounds and ordering, then produces claims in units of 256 mWh. A prover can choose a subset of meters. The proof establishes that each claim has supporting evidence, without asserting that the prover saw every reading.
+### Establishing who could sign
+
+A prover chooses a recent Ethereum block as the **anchor**. The block fixes the signing authority used to evaluate a batch. It says nothing about when the device measured the energy.
+
+The prover obtains [Ethereum account and storage proofs](https://eips.ethereum.org/EIPS/eip-1186) for the enrolled keys. The guest verifies the Rollup account against the state root in the block header, then verifies each signing key against the Rollup’s storage root. It checks each signature and derives the settled claim from the signed total.
 
 ```text
 Ethereum header --> state root --> Rollup storage root --> meter keys
@@ -41,31 +51,33 @@ Ethereum header --> state root --> Rollup storage root --> meter keys
         |                                                      v
         +--> anchor hash                            authenticated claims
                   |                                            |
-                  +------------ SP1 public digest <------------+
+                  +------------ public digest <----------------+
 ```
 
-The Rollup resolves the canonical block hash from the anchor height. Ethereum’s `BLOCKHASH` covers the previous 256 blocks and the [EIP-2935 history contract](https://eips.ethereum.org/EIPS/eip-2935) extends the window to 8,191 ancestor blocks. The Rollup reconstructs the digest from the chain ID, its own address, the block hash and the ordered claims. It verifies the Groth16-wrapped SP1 proof against that digest and the program key. A missing anchor or failed verification reverts the entire transaction. The header, storage paths, keys and signatures stay off the batch calldata. [Guest](https://github.com/M3tering/Prover/blob/112d3018a034d44ee674ab09637c9130aa5e47c3/program/src/main.rs)
+Ethereum independently resolves the anchor hash. The `BLOCKHASH` opcode covers the preceding 256 blocks. Where available, [EIP-2935](https://eips.ethereum.org/EIPS/eip-2935) extends access to 8,191 ancestor blocks. The Rollup reconstructs the digest from the chain ID, its own address, that hash and the ordered claims. An unavailable anchor or failed proof reverts the entire submission. The batch can leave the header, key proofs and individual signatures offchain.
 
 ## Concurrent updates
 
-The proof is independent of the accounts already in storage. A prover reads them to avoid unnecessary work and estimate gas. Ethereum compares the claims with the accounts present **when the transaction executes**. The anchor authenticates signing authority. It does not lock account values while a proof is being generated.
+The anchor fixes signing authority while the accounts remain free to advance. Ethereum compares each claim with the account present **when the transaction executes**. Independent provers can work at the same time without agreeing on a global order or reserving accounts.
 
-Suppose a direct submission advances meter 33 while a batch is being proved. All four meters below share one storage word. The table shows raw counts. For example, 250 counts represent 64,000 mWh.
+Suppose a direct submission advances M3ter 33 while a batch is being proved. These four meters share one storage word. The table uses counts of 256 mWh, so 250 counts represent 64,000 mWh.
 
-| Meter ID | Stored at execution | Batch claim | Stored after merge |
+| M3ter ID | Stored at execution | Batch claim | Stored after merge |
 | --- | ---: | ---: | ---: |
 | 32 | 100 | 120 | 120 |
 | 33 | 250 | 230 | 250 |
 | 34 | 300 | Omitted | 300 |
 | 35 | 400 | 450 | 450 |
 
-The proof still advances meters 32 and 35. With unchanged signing keys, overlapping valid claims converge to the same account values in either order. If every claim is already covered, a valid batch succeeds without a storage update or event.
+The proof advances meters 32 and 35. The higher account for 33 survives, and 34 stays unchanged. For the same eligible claims, every ordering converges on the same result. A valid batch that is already covered can succeed without advancing any account.
 
-A key rotation or revocation changes the outcome for the entire word. The upper 32 bits record the block of the latest such change. If meter 34 rotates after the anchor, the Rollup skips word 8 even though meter 34 was omitted. Other eligible words still merge. A prover can retry the affected meters using a newer anchor and evidence valid under the keys at that block.
+**A change of signing authority affects eligibility.** Each word records the block of its latest key rotation or revocation. If M3ter 34 rotates after the anchor, the Rollup skips the entire word, including its neighbors. Other eligible words still merge. This trade-off lets four meters share a single checkpoint. A prover can retry with a newer anchor and evidence valid under the keys at that block.
 
-An anchor at the checkpoint height is valid because the block header commits to the state **after** all transactions in that block. Enrolling a key in an empty entry cannot revoke prior authority and leaves the checkpoint unchanged. Direct submission always checks the current key. Provers should compare finalized account values before retiring pending readings, since a successful receipt can include skipped words.
+An anchor at the checkpoint height is valid because the header commits to state at the end of the block. First enrollment into an empty key entry leaves the checkpoint unchanged. Revocation preserves amounts previously settled. A successful receipt can include skipped words, so a publisher should check the finalized account before retiring evidence.
 
 ## What Ethereum writes
+
+Four consecutive M3ter IDs share a 32-byte word. Each account occupies 56 bits. The upper 32 bits hold the key checkpoint. For each eligible claim the Rollup keeps the higher count independently, so a change to one account cannot carry into its neighbor.
 
 ```text
 word 8      most significant                              least significant
@@ -76,9 +88,14 @@ bytes              4           7           7           7           7
 lane                           3           2           1           0
 ```
 
-Four consecutive meter IDs share a 32-byte word. Each account occupies an unsigned 56-bit lane. One count represents 256 mWh. The largest signed total, 2⁶⁴ − 1 mWh, fills the lane exactly and settles to 18,446,744,073,709,551,360 mWh (about 18.45 PWh).
+The device signs integer mWh. The Rollup stores the top 56 bits of the total, equivalent to dividing by 256 and rounding down. The getter restores the scale. Both direct and batch submission therefore produce the same settled value. A signed total of 1,250 mWh yields a raw count of 4 and a getter value of 1,024 mWh.
 
-Use `account(id)` for a single meter. It returns settled mWh directly. For bulk reads, check that the slot is below `wordCount()` before calling `words(slot)`. Higher slots represent zero. Read related accounts at the same Ethereum block.
+**For indexers**, a batch describes proposed claims. The `StateCommitted` event describes the resulting words. In the example above, a reader replacing state with the submitted claims would lose the higher account for 33 and the omitted account for 34. Use finalized events or read the accounts directly. Track key changes separately to observe checkpoints between commitments.
+
+<details>
+<summary>Interoperability rules for reading state and submitting evidence</summary>
+
+**Reading.** For a single meter use `account(id)`. For bulk reads, use integer arithmetic and read related words at the same block. A slot at or above `wordCount()` represents zero and should be handled before calling the array getter.
 
 ```text
 slot       = id / 4                         (integer division)
@@ -88,31 +105,41 @@ count      = (word >> (56 * (id % 4))) & ((1 << 56) - 1)
 accountMWh = count * 256
 ```
 
-Use exact integer arithmetic. In Solidity, widen the extracted count to `uint64` before shifting left by eight. In JavaScript, use `BigInt`. The reference Rollup exposes `FORMAT() == 0`, `ACCOUNT_BITS() == 56` and `ACCOUNT_UNIT_MWH() == 256`. The last value tells readers how to interpret raw counts. Payload format and lane width alone do not identify their unit.
+The largest signed value, 2⁶⁴ − 1 mWh, settles to 2⁶⁴ − 256 mWh. Keep enough precision for the full unsigned result.
 
-Each changed word shares one storage read and write across its claimed meters. Under [EIP-8038](https://eips.ethereum.org/EIPS/eip-8038) these operations consume regular gas. Creating a new storage entry also consumes state gas under [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037). A batch of first readings can therefore cost considerably more than one updating the same number of existing accounts.
+**Direct evidence.** In `submitReading(id, message, r, s)`, the message is the nine signed bytes. The two 32-byte halves of the signature follow their original wire order. The ID selects the active key.
 
-**Indexers should use the event.** Batch calldata contains claims, with zero for omitted meters. When any account advances, `StateCommitted(bytes updates)` contains the complete resulting words for all submitted slots. In the example, the event includes 250 and 300 for meters 33 and 34. Applying the calldata as a replacement would corrupt both accounts. Each event record contains a four-byte slot and a full 32-byte word. A successful direct update also emits its full resulting word. Track `KeyChanged` separately or reread the word to observe checkpoint changes between commitments. [Rollup contract](https://github.com/M3tering/Rollup/blob/7f8d017accf8391758db6537efadda959f27edd2/src/Rollup.sol)
+**Batch evidence.** In `commitState(anchor, updates, proof)`, the anchor is the block number and the updates are concatenated 32-byte records. Within each record a four-byte slot precedes four seven-byte claims. Zero marks an omitted lane. Slots increase strictly. Empty batches and records with four zero lanes are invalid. The slot range supports meter IDs 0 through 17,179,869,183.
 
-<details>
-<summary>Exact batch encoding for implementers</summary>
-
-Each **32-byte calldata record** contains a four-byte slot followed by 28 bytes of claims. Slots are strictly increasing. Empty batches and all-zero claim records are invalid. The uint32 slot range accommodates meter IDs from 0 through 17,179,869,183.
-
-The proof’s public value is one Keccak-256 digest. The following field widths are in bytes. Integers are big-endian and adjacent fields have no extra padding.
+The proof’s public value is a single Keccak-256 digest. The following field widths are in bytes. Integers are big-endian and fields are adjacent without extra padding. Lane zero holds the lowest ID in a group.
 
 ```text
 record = slot[4] || lane3[7] || lane2[7] || lane1[7] || lane0[7]
 digest = keccak256(chainId[32] || rollup[20] || anchorHash[32] || records)
 ```
 
-The checkpoint comes from Ethereum storage. A prover cannot overwrite it through the claims. [Statement encoding](https://github.com/M3tering/Prover/blob/112d3018a034d44ee674ab09637c9130aa5e47c3/lib/src/transition.rs) · [Encoding fixture](https://github.com/M3tering/Prover/blob/112d3018a034d44ee674ab09637c9130aa5e47c3/fixtures/encoding.json)
+**Encoding check.** With chain ID 1, a Rollup address of twenty `11` bytes in hexadecimal and the following anchor hash, these three records yield the digest below. Concatenate the three record lines as bytes. The first record claims 100 counts for ID 0 and 390 for ID 3.
+
+```text
+Anchor hash
+252d74028f8aa3af540de2cdec0093f836f3abe06ccecccbfad699cc555c2d30
+
+Records
+0000000000000000000186000000000000000000000000000000000000000064
+0000000100000000000000000000000000000000000000000000000000000006
+000003e80000000000000000000000000000000000000000000000000000001b
+
+Digest
+0310f719e744da7039d0e8acdb13b171d74c0e10cf5f4f6af9184d887de31bdd
+```
+
+**Resulting state.** When a batch advances any account, `StateCommitted(bytes updates)` contains one 36-byte record per submitted slot, including any skipped words. Each record contains the four-byte slot and the complete 32-byte word after the merge. The checkpoint comes from Ethereum state. A successful direct update emits its full resulting word. A batch that advances no account emits no commitment event.
 
 </details>
 
 ## Forks and fork choice
 
-Anyone can fork a Rollup at a particular Ethereum block. A separate SP1 *genesis* program authenticates the parent’s storage at that block. The child defines how to import the snapshot and which rules govern subsequent updates. The parent stays live and has no approval or veto over the fork.
+Anyone can propose new rules by deploying a child Rollup from a snapshot of a parent. The parent stays live. Forking requires no approval from its operator, and creating a child gives the proposer no power to move applications or signing keys to it.
 
 ```text
 parent Rollup ---- snapshot block ------------------> parent updates
@@ -124,29 +151,31 @@ parent Rollup ---- snapshot block ------------------> parent updates
                               empty key registry
 ```
 
-A child can adopt a new payload format, signature algorithm or proving system while preserving the original accounts. It can also change the account unit. These choices are independent of the proof that the snapshot came from the parent.
+Three independent decisions shape a fork.
 
-**Equal bytes can represent different amounts of energy.** Suppose a parent stores 100 counts of 1 Wh. The reference child clears the checkpoint and copies the four 56-bit counts unchanged. At 256 mWh per count, its getter would return 25,600 mWh. To preserve the parent’s 100,000 mWh as closely as possible without rounding up, a different child could import 390 counts (99,840 mWh). Its constructor or a verified migration program would define the conversion, rounding and overflow rules. A genesis proof over the original words alone cannot establish that the child preserved their meaning.
-
-**Adoption is independent.** The reference child starts with no signing keys or reservations. Each M3ter NFT owner chooses whether to enroll a device and which key to authorize. Revoking the parent key separately stops new readings from advancing that meter there while the key remains unset. Applications choose which branch to recognize. Creating a child gives its operator no control over the parent, its keys or an application's fork choice. Later parent updates stay on the parent, although eligible signed readings can also be submitted to the child.
+1. **The child defines its rules.** A genesis proof authenticates the parent’s words at a particular Ethereum block. The child defines how those words become its starting accounts and what evidence can advance them. It can choose a new signature scheme, payload or proving system. If it changes account units, readers need to verify how its import preserves energy, including any rounding.
+2. **Meter owners choose where to participate.** A V2 child starts with empty key registrations and reservations. Each owner can enroll the same device, choose a new key or stay on the parent. Revoking a key on the parent separately stops that meter from advancing there while the key remains unset.
+3. **Applications choose which accounts to recognize.** They can continue reading the parent, adopt the child or track both. After the snapshot, each branch advances independently. One signed reading may be eligible on both branches. Summing both accounts would count shared history twice.
 
 <details>
 <summary>How the child authenticates its starting state</summary>
 
-The genesis program checks an Ethereum account proof for the parent and reconstructs its storage trie. Matching the historical storage root establishes that the exported words are complete, including gaps. The proof binds the parent address, block hash, array length and hash of the indexed nonzero words. The reference prover obtains the account proof through `eth_getProof`. The reference guest reads a dynamic array rooted at storage slot 0. A different parent storage structure may require a different snapshot extractor and genesis program. No live parent getter is required.
+A separate SP1 genesis program authenticates the parent account against the Ethereum state root and reconstructs its storage trie. Matching the historical storage root establishes completeness, including gaps. The V2 snapshot covers the account array rooted at storage slot zero. Its proof binds the parent address, block hash, array length and hash of the indexed nonzero words.
 
-The constructor checks the block hash with `BLOCKHASH` or, where available, the EIP-2935 history contract. The latter covers up to 8,191 ancestor blocks. After verifying the original parent words, the constructor clears the parent key checkpoints. The child starts with its own signing authority. All imported words must fit one deployment transaction within the gas and initcode limits. [Genesis program](https://github.com/M3tering/Prover/blob/112d3018a034d44ee674ab09637c9130aa5e47c3/genesis/src/lib.rs) · [Fork constructor](https://github.com/M3tering/Rollup/blob/7f8d017accf8391758db6537efadda959f27edd2/src/ForkRollup.sol) · [EIP-1186](https://eips.ethereum.org/EIPS/eip-1186) · [EIP-2935](https://eips.ethereum.org/EIPS/eip-2935) · [EIP-3860](https://eips.ethereum.org/EIPS/eip-3860)
+The child verifies the canonical block hash and the proof before adopting the snapshot. For a V2 import, it preserves the lower 224 account bits and clears the parent’s upper 32 checkpoint bits. The child has its own signing authority. The proof establishes the origin of the bytes. A reader must still evaluate the import rule and the rules governing future updates.
 
 </details>
 
 ## Choosing a Rollup in an application
 
-An application can pin a chain and Rollup address, follow a community’s ENS name or publish its choice under a name it controls. An immutable contract can follow a fork by resolving its chosen name whenever it reads state. Resolving once during deployment fixes the original address. Whoever controls the ENS record can redirect its followers. An onchain application needs resolution on its execution chain or a result the contract can authenticate. [ERC-137, ENS](https://eips.ethereum.org/EIPS/eip-137) · [ERC-3668, offchain lookups](https://eips.ethereum.org/EIPS/eip-3668)
+An application can pin a chain and Rollup address, follow a community’s [Ethereum Name Service (ENS)](https://eips.ethereum.org/EIPS/eip-137) name or maintain its own name. An immutable contract can follow a fork by resolving its chosen name whenever it reads state. Resolving the name once at deployment fixes the original address.
 
-Before adopting a child, check the parent, snapshot block, import rule, account units, getter semantics, verifier and who can change the accepted program. An immutable application following ENS still needs a compatible interface and accounting semantics at the resolved address. The reference contract allows its deployer to change the program key on Sepolia for testing. A genesis proof establishes where a child began. The child’s code determines what it can accept next.
+Whoever controls the name and its resolution can redirect applications that follow it. An application that manages its own name retains its own fork choice. An onchain reader needs resolution on its execution chain or a result it can authenticate, for example through a compatible [CCIP Read](https://eips.ethereum.org/EIPS/eip-3668) resolver and client.
+
+Before adopting a child, check its ancestry, import rule, units, interface, verifier and who can change the accepted program. An application can also operate a prover and preserve its own evidence to reduce dependence on other participants for inclusion and availability.
 
 ### Settling across a fork
 
-Keep an application checkpoint with the chain, Rollup address, block, meter ID and lifetime account through which payment has been made. Resolve the address once per settlement and verify continuity of the metering boundary before carrying that checkpoint across branches.
+An agreement should remember the chain, Rollup address, block, meter identity and lifetime account through which it has paid. Resolve the address once per settlement. Verify that the new branch represents the same physical boundary and uses compatible units before carrying a paid balance forward.
 
 Suppose an agreement paid through 1,000 kWh on the parent. The child began at 980 kWh. Paying from the child’s starting value would pay for the same 20 kWh twice. Keep the paid checkpoint at 1,000 kWh. When the child reaches 1,015 kWh, the newly payable amount is 15 kWh. The application owns that settlement rule. The Rollup supplies the account.

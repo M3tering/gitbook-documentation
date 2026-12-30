@@ -9,13 +9,15 @@ coverY: 0
 
 # What is the M3tering Protocol?&#x20;
 
-M3tering is an open protocol for sharing authenticated energy measurements. It gives each meter an identity and makes its **lifetime account** available to applications on Ethereum. The people who supply, transmit, store and consume electricity can use the same measurements in agreements they design themselves.
+M3tering is an open protocol for sharing authenticated energy measurements. People who supply, transmit, store and consume electricity can agree on a measurement while choosing their own rules for ownership, pricing and payment.
+
+[V2](developer-docs/v2.0/README.md) is the current protocol. It gives each [M3ter](developer-docs/m3ters.md) a **lifetime account** that anyone can verify from signed evidence and that applications can read on Ethereum.
 
 ## Reimagining the grid
 
 Conventional energy infrastructure often grows from the center outward. An institution finances generation, builds transmission and distribution lines, installs meters and enrolls customers. Where extending that infrastructure is slow or costly, communities can build dependable service incrementally by connecting local resources.
 
-Each resource has a boundary across which energy flows. A meter identifies where a measurement was made. An agreement gives that measurement economic meaning.
+Each resource has a boundary across which energy flows. Participants agree on which meter represents that boundary. An agreement gives that measurement economic meaning.
 
 {% hint style="info" icon="thought-bubble" %}
 A home imports electricity from a network and exports electricity from its solar panels. A battery receives energy when it charges and supplies energy when it discharges. A transmission line accepts energy at one point and delivers it at another. An electric vehicle, generator, factory, appliance, microgrid, or entire city can be viewed through the same basic model.
@@ -23,7 +25,7 @@ A home imports electricity from a network and exports electricity from its solar
 
 ## From measurements to agreements
 
-In v2, each meter signs its **lifetime account**, the cumulative energy it has measured in milliwatt-hours (mWh). On Ethereum, the Rollup keeps the highest authenticated account accepted for that meter, rounded down to a multiple of 256 mWh. An agreement can compare two account values to calculate how much energy was supplied, consumed or stored. The agreement determines who pays whom and at what price.
+Each meter signs the cumulative energy it has measured. Independent participants can relay those signatures or prove many readings together. A [Rollup](developer-docs/v2.0/state-evaluation-rollup.md) on Ethereum verifies the evidence and keeps the highest accepted account for each meter. An agreement can compare two account values to calculate how much energy was supplied, consumed or stored. The agreement determines who pays whom and at what price.
 
 A solar installation might start by supplying several homes. A shop adds a generator. A clinic adds storage that receives priority during an outage. At each step, the participants can establish new agreements while continuing to use the same meter accounts.
 
@@ -33,4 +35,6 @@ A single installation’s account can support several agreements. One can compen
 
 M3tering aims to be the **cryptographic world meter**, a common source of authenticated lifetime accounts that applications can read on the cryptographic world computer, Ethereum. Each application chooses which Rollup to follow and how to interpret changes in the accounts.
 
-[V1](developer-docs/v1.0/README.md) established device-signed metering and independently reproducible agreement state. [V2](developer-docs/v2.0/README.md) makes the lifetime account a native input to contract execution.
+Any participant can [publish or preserve evidence](developer-docs/v2.0/data-payload-format.md), run a prover or [choose a Rollup](developer-docs/v2.0/state-evaluation-rollup.md#choosing-a-rollup-in-an-application) independently. These choices let communities share infrastructure without granting any one publisher, prover or application the power to decide which measurements everyone else must use.
+
+[From V1 to V2](developer-docs/v2.0/README.md#from-v1-to-v2) explains how the protocol evolved from independently evaluating energy agreements to making the underlying measurements available to many applications.

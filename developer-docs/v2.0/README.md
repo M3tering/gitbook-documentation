@@ -1,5 +1,5 @@
 ---
-description: How signed lifetime accounts make energy measurements available to Ethereum applications.
+description: How independent participants agree on energy measurements and choose the rules that give them meaning.
 icon: code-merge
 cover: ../../.gitbook/assets/monzov2-OG.png
 coverY: -67.4265339626058
@@ -7,50 +7,78 @@ coverY: -67.4265339626058
 
 # V2.0 · Protocol architecture
 
-M3tering aims to be the **cryptographic world meter**. Ethereum gives applications a shared computer. M3tering gives those applications a common way to verify how much energy a particular meter has reported.
+Ethereum gives applications a shared computer. M3tering aims to be the **cryptographic world meter**, giving those applications a common way to verify how much energy a particular meter has reported.
 
-The unit of state in v2 is the **lifetime account** of a meter. The meter signs cumulative energy in milliwatt-hours (mWh). The Ethereum Rollup keeps the highest authenticated total accepted for that meter, rounded down to a multiple of 256 mWh. A reading can advance the account whenever it crosses another 256 mWh boundary.
+In V2, each [M3ter](../m3ters.md) has a **lifetime account**. A device signs the cumulative energy it has measured. Anyone can deliver that evidence, and anyone can help establish the account on Ethereum. A power purchase agreement, a prepaid service and a community energy dashboard can all use the same account while making their own decisions about what it means.
 
-## From v1 to v2
+## From V1 to V2
 
-[V1](../v1.0/state-evaluation-smartweave.md) established device identity and signed measurements. SmartWeave evaluators replayed Arweave interactions alongside registration and payment events to calculate the state of a power purchase agreement. V2 makes the underlying meter account available during Ethereum contract execution. Many agreements can read the same account and apply different rules to it.
+[V1](../v1.0/README.md) made the state of a power purchase agreement independently reproducible. A participant could read the signed meter interactions on Arweave, combine them with events from Ethereum and evaluate the agreement using SmartWeave.
 
-Earlier designs added signed energy increments in nonce order. A missing increment could hold back every later reading. V2 moves accumulation to the meter. Each signed account already includes the energy measured up to that point. A higher account can advance the Rollup even when intermediate readings never arrive.
+V2 makes the **measurement itself** independently reusable. Ethereum holds the settled account, so a contract can read it during execution. Two applications can agree on the amount a meter reported even if they disagree on tariffs, beneficiaries, settlement periods or the value of the energy.
+
+| Design question | V1 · Genesis | V2 |
+| --- | --- | --- |
+| What does the meter sign? | [An interval record](../v1.0/data-payload-format.md) containing a nonce, voltage, current and energy | A format byte and a cumulative energy total |
+| How is state established? | [SmartWeave evaluates](../v1.0/state-evaluation-smartweave.md) recorded interactions and contract events | Ethereum verifies a reading directly or verifies one proof covering many readings |
+| What must a new participant obtain? | The interaction history needed to reproduce the agreement | The chosen Rollup’s state and any newer signed evidence it wants to submit |
+| Who decides what history to keep? | Arweave holds the interactions used in evaluation | Clients choose how to preserve evidence and which archives to use |
+
+Both versions use Ed25519 signatures. V2 changes what a signature attests to and how other participants can use it.
 
 ```text
-V1   Arweave interactions + EVM events --> SmartWeave --> agreement state
+V1   meter interactions on Arweave + Ethereum events
+                         |
+                         v
+                SmartWeave evaluation --> agreement state
 
 V2   signed lifetime accounts
-          |
-          +--> independent provers --> SP1 batch proof --+
-          |                                              |
-          +--> any relayer ---------> direct submission -+
-                                                         |
-                                                         v
-                                               Ethereum Rollup
-                                                         |
-                                      +------------------+------------+
-                                      v                  v            v
-                                   billing          asset income    other apps
+             |
+             +--> independent provers --> batch proof ----+
+             |                                            |
+             +--> any relayer ----------> direct reading -+
+                                                          |
+                                                          v
+                                                  Ethereum Rollup
+                                                          |
+                                     +--------------------+-----------+
+                                     v                    v           v
+                                 prepaid service    power sales    other apps
 ```
 
 ## Why repeated readings are safe
 
-Suppose a meter reports 600, 1,250, 900 and 1,250 mWh in arrival order. The highest signed total is **1,250 mWh**. It already includes the first 600. The onchain account reaches **1,024 mWh** (four counts of 256 mWh). Neither the delayed 900 nor the repeated 1,250 adds energy. When the meter reaches 2,000 mWh, the account advances to 1,792 mWh.
+The device accumulates energy locally. Every higher total includes the energy covered by earlier readings. On a given Rollup, each meter keeps the highest authenticated value accepted for it. Delivering the same reading twice adds no energy. Missing an intermediate reading leaves a gap in the observation history, but a later total can still advance the account.
 
-Rounding applies to the lifetime total. Fractional energy carries forward in the meter even across thousands of commitments. At any one accepted reading, the difference due to rounding alone is at most 255 mWh. Delivery delays or missing evidence can create a larger difference.
+Meters sign integer milliwatt-hours (mWh). Ethereum records complete units of 256 mWh. Rounding applies to the lifetime total, so a device keeps measuring from its full value across every settlement.
 
-This lets publishers send the same evidence over several paths. A new prover can start with the Rollup and fresh or rebroadcast readings. It needs no private history of previously counted messages. Applications that need a measurement history can retain the original signed data independently.
+| Signed total in arrival order | Settled account | Reason |
+| ---: | ---: | --- |
+| 600 mWh | 512 mWh | Two complete units |
+| 1,250 mWh | 1,024 mWh | Four complete units |
+| 900 mWh | 1,024 mWh | A lower reading arrives late |
+| 1,250 mWh | 1,024 mWh | The same reading arrives again |
+| 1,280 mWh | 1,280 mWh | Another 30 mWh completes the fifth unit |
+
+At most 255 mWh separates a signed total from its rounded value. Delivery delays or unavailable evidence can leave a larger gap between a device and Ethereum.
+
+## Independent participation
+
+**Publishers choose how evidence travels.** They can send the same signed bytes over several paths at once. A publisher can reach a known prover directly and reach others through peer-to-peer networks. A prover can join without asking every publisher to add its address.
+
+**Provers choose which evidence to include.** A prover can start with an empty local database, read Ethereum state and listen for fresh or rebroadcast accounts. It needs no private record of every reading already counted. Applications can operate their own prover or submit a reading directly if other provers omit it.
+
+**Applications choose which state to recognize.** A Rollup is an Ethereum contract that verifies claims and maintains accounts under a particular set of rules. Anyone can propose a different set of rules by deploying a fork. Each application can pin an address or follow a name it controls. Each meter owner decides whether to enroll a device on that branch.
 
 ## What determines scale
 
-A prover can select the highest valid account it has for each meter. If 1,000 reports come from 20 meters, a batch can cover them with 20 signatures. Ethereum verifies one proof. Four accounts fit in one storage word. If those meters occupy five words, the encoded claims take **160 bytes**. If they occupy 20 words, they take **640 bytes**. Both figures exclude the proof and outer transaction encoding.
+If 20 meters publish a thousand readings between them, a prover can bring all 20 accounts up to date using just 20 signatures, one for the highest eligible total per meter. Ethereum verifies one batch proof. Four consecutive meter IDs share a storage word. If those 20 meters occupy five words, the claims take 160 bytes. If they occupy 20 words, the claims take 640 bytes. Both figures exclude the proof and outer transaction encoding.
 
-Proving work depends on the selected signatures and the Ethereum storage proofs for their keys. Ethereum verifies one proof and merges claims word by word. Creating a word costs more than updating an existing word. Packing nearby IDs into a batch spreads that cost across as many as four meters. Independent provers can split the work without agreeing on a global order. Applications decide which Rollup to follow, and can operate their own prover or submit evidence directly.
+Proving work depends on the selected signatures and the evidence authenticating their keys. Ethereum work depends largely on the number of words touched. Packing four accounts together spreads the [cost of accessing state](https://eips.ethereum.org/EIPS/eip-8038) across their updates. Creating a storage entry can also incur a [separate cost for state growth](https://eips.ethereum.org/EIPS/eip-8037). Independent provers can work on overlapping sets of meters without agreeing on a global order.
 
 ## What the account establishes
 
-A signature authenticates what a device key reported. Calibration, installation and the association between that key and a physical boundary determine what the measurement represents. A grid-wide total also needs a model of those boundaries. Adding the accounts of a generator and a downstream consumer could count the same energy twice.
+A signature authenticates what a key reported. Calibration, installation and the relationship between the device and a physical boundary determine what that report means. A grid-wide total needs a model of those boundaries. Adding the accounts of a generator and a downstream consumer could count the same energy twice.
 
-* [Meter data](data-payload-format.md) covers the signed payload, parallel delivery, archival and recovery after a reboot.
-* [Rollup state](state-evaluation-rollup.md) covers proof verification, concurrent updates, contract reads, settlement and opt-in forks.
+* [Meter data](data-payload-format.md) describes the signed evidence, parallel delivery, archival and recovery.
+* [Rollup state](state-evaluation-rollup.md) explains verification, concurrent updates, reading accounts, settlement and voluntary fork choice.
