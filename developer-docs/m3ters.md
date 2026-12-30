@@ -15,9 +15,16 @@ A M3ter is an ERC-721 identity for a physical metering boundary. The NFT contrac
 
 ## Identity and signing authority
 
-In [v1](v1.0/state-evaluation-smartweave.md), SmartWeave evaluators used registration events to associate a public key with a M3ter. In v2, the current NFT owner enrolls the device’s 32-byte Ed25519 public key on each Rollup they choose. The device keeps its private key. Anyone can look up the active key with `publicKey(id)` or resolve an active key to its meter with `m3terId(key)`.
+In [v1](v1.0/state-evaluation-smartweave.md), SmartWeave evaluators used registration events to associate a public key with a M3ter. In v2, the current NFT owner enrolls the device’s 32-byte Ed25519 public key on each Rollup they choose. The device keeps its private key. The two lookups answer different questions.
 
-The [signed payload](v2.0/data-payload-format.md#what-the-device-signs) carries the lifetime account and a format byte. The meter ID travels separately. To prevent the same signature from advancing two meters, the Rollup permanently reserves a key for the first ID that used it on that deployment. Revocation disables the key and removes its active reverse lookup. Only its original ID can use it again.
+| Lookup | Meaning on the chosen Rollup |
+| --- | --- |
+| [`m3terId(key)`](https://github.com/M3tering/Rollup/blob/7f8d017accf8391758db6537efadda959f27edd2/src/Rollup.sol#L149-L154) | Which M3ter first registered this key? The ID remains available after rotation or revocation. Unknown keys and the zero key revert. ID zero is valid. |
+| `publicKey(id)` | Which key can sign for this M3ter now? Zero means there is no active key. |
+
+The [signed payload](v2.0/data-payload-format.md#what-the-device-signs) carries the lifetime account and a format byte. The meter ID travels separately. To prevent the same signature from advancing two meters, the Rollup permanently reserves a key for the first ID that registered it on that deployment. Only that ID can reactivate it.
+
+For example, after M3ter 33 rotates from key A to key B, both keys resolve to 33. Only B can authorize new readings. For a live reading, require a nonzero key equal to `publicKey(id)` and verify the signature against it. An indexer can use the reverse lookup to identify archived readings. To establish which key was active at a particular block, query `publicKey(id)` at that block or replay `KeyChanged` events in order. The signature itself carries no measurement timestamp.
 
 Transferring the NFT changes who can enroll a key. The active key and lifetime account stay in place. Rotating the key or setting it to zero also preserves the account. A rotation or revocation also [checkpoints the shared word](v2.0/state-evaluation-rollup.md#concurrent-updates) so an older proof cannot override the change. A replacement device must continue from the same lifetime account to measure subsequent energy correctly.
 

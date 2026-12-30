@@ -26,7 +26,7 @@ For a lifetime account of 600 mWh, the signed message is `00 0000000000000258` i
 
 ### Identity and envelopes
 
-On first contact a device can append its 32-byte public key after the signature, bringing the message to 105 bytes. A node can resolve that key with `m3terId(key)`, confirm the association with `publicKey(id)` and remember the route for later messages. Every energy account must still verify under the active key for that ID. [M3ter identity and key enrollment](../m3ters.md). A relayer can add an envelope without changing the evidence. Appended telemetry such as a timestamp or voltage is outside the meter signature. The [batch proof](state-evaluation-rollup.md#sp1-execution-and-groth16-verification) binds each packed claim to a chain and Rollup address. The same signed payload can support a claim on another fork if the key is authorized there.
+On first contact a device can append its 32-byte public key after the signature, bringing the message to 105 bytes. A node can find the ID with `m3terId(key)`, which also resolves retired keys. Before remembering the route, it must confirm that the supplied key is nonzero, equals `publicKey(id)` and verifies the signature. Every energy account must still verify under the active key for that ID. [M3ter identity and key enrollment](../m3ters.md). A relayer can add an envelope without changing the evidence. Appended telemetry such as a timestamp or voltage is outside the meter signature. The [batch proof](state-evaluation-rollup.md#sp1-execution-and-groth16-verification) binds each packed claim to a chain and Rollup address. The same signed payload can support a claim on another fork if the key is authorized there.
 
 ## Parallel delivery
 
