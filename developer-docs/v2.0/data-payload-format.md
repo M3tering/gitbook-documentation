@@ -1,5 +1,5 @@
 ---
-description: What a meter signs, how its actions reach independent provers and how clients preserve the originals.
+description: What a meter signs, how evidence reaches independent provers and what clients can preserve.
 icon: binary
 cover: ../../.gitbook/assets/uplink.png
 coverY: 275.4842924501505
@@ -7,42 +7,97 @@ coverY: 275.4842924501505
 
 # Meter data
 
-A meter action reports an **energy increment**. Its nonce puts that increment in order with the meter’s other actions. The device signs once, so a gateway can batch, relay, archive or resend the action without access to the private key.
+Each time a meter reports its **lifetime account**, one signature lets any number of recipients authenticate that reading. A gateway can change networks, a prover can go offline and an archive can change operators. A reader who obtains the original bytes and the authorized public key can still verify the reading independently.
 
 ## What the device signs
 
-A v2 action occupies 72 bytes. The device signs the first eight binary bytes with Ed25519 and appends the 64-byte signature. Both message fields are unsigned, four-byte integers in big-endian order.
+A V2 reading is **73 bytes**. The first nine bytes are the message. The remaining 64 bytes are its [Ed25519 signature](https://www.rfc-editor.org/rfc/rfc8032#section-5.1).
 
 ```text
-offset   0              4               8                         72
-         +--------------+---------------+--------------------------+
-         | nonce        | energy in mWh | Ed25519 signature        |
-         +--------------+---------------+--------------------------+
-         |<------- signed bytes ------->|
+offset   0         1                        9                       73
+         +---------+------------------------+------------------------+
+         | 0x00    | lifetime account (mWh) | Ed25519 signature      |
+         +---------+------------------------+------------------------+
+         |<-------- signed bytes ---------->|
+         |<---------------------- payload -------------------------->|
 ```
 
-For example, `00000001 00000258` encodes nonce 1 and 600 milliwatt-hours (mWh). The space and hex notation are for display. Unlike v1’s signed JSON string, v2 signs the bytes themselves. The enclosing message supplies the M3ter ID. A gateway may append a timestamp, voltage or other telemetry, but the signature authenticates only the nonce and energy increment. An application that bills by time of use needs its own authenticated source of measurement time. [V1 payload](../v1.0/data-payload-format.md) · [RFC 8032, Ed25519](https://www.rfc-editor.org/rfc/rfc8032#section-5.1)
+The first byte selects the format. In format zero, the next eight bytes are an unsigned, big-endian integer in milliwatt-hours. For 600 mWh the nine bytes are `00 00 00 00 00 00 00 02 58` in hexadecimal. The meter signs the raw bytes, including the format byte. Hexadecimal and spaces here are for display.
 
-The current M3ter NFT owner registers the device’s full 32-byte public key on the chosen Rollup. Anyone can look up the key by meter ID, or find the ID for a registered key. A prover checks the signature using the registered key and the same strict Ed25519 verification rules as the accounting program. Rotating or revoking a key preserves the meter’s existing account and nonce. The signed bytes name no chain or Rollup, so an owner can enroll the same device on a compatible fork without changing its firmware. [M3ter identity and ERC-721 ownership](../m3ters.md) · [Signature verification](https://github.com/M3tering/Prover/blob/53998e9203e66c7b64f17251f27620ddfe0b4f8a/lib/src/accounting.rs)
+The format byte lets clients distinguish incompatible messages. A client that does not recognize a format must leave it uninterpreted. For format zero, verify the signature over all nine bytes before using the total. The signature covers even the low eight bits that fall below Ethereum’s settlement precision.
+
+<details>
+<summary>Interoperability example for independent readers</summary>
+
+The following values are hexadecimal. Join the message and signature in that order to form the payload. The public key is provided separately for verification.
+
+```text
+Public key
+197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61
+
+Message
+00fedcba9876543210
+
+Signature (two consecutive 32-byte halves)
+add69e0924fdf0449215886a877a9b6f7db858b4eeb3743e99cc6408288caa80
+97c007d7cfa78323692c91356812ef7a30bf7106aeb84456059a5850b1234506
+```
+
+The signature verifies and the unsigned account is 18,364,758,544,493,064,720 mWh. The settled value is 18,364,758,544,493,064,704 mWh. A reader needs exact integer arithmetic throughout this range.
+
+</details>
+
+### Identity and envelopes
+
+A [M3ter’s identity](../m3ters.md) comes from its registered signing key on a chosen Rollup. The ID, chain, Rollup address and time of measurement are outside the nine signed bytes. A gateway can attach a routing envelope, and several independent networks can carry the same evidence. An application relying on additional telemetry such as voltage or time needs separate authentication for those fields.
+
+On first contact a device can append its 32-byte public key, bringing the transmission to 105 bytes. A receiver can look up the ID with `m3terId(key)`. This lookup also resolves retired keys. Before accepting a live reading, the receiver must confirm that the key is nonzero, matches `publicKey(id)` and verifies the signature. A remembered route supplies the ID for later messages. Signing authority can change even when the route stays the same.
+
+The same evidence can support a claim on more than one branch when each branch authorizes that key. The [batch proof](state-evaluation-rollup.md#sp1-execution-and-groth16-verification) binds a particular submission to its chain and Rollup.
 
 ## Parallel delivery
 
-Publishers and provers choose their paths independently. A publisher can use all three at once. Direct HTTPS reaches a prover at a known URL. Streamr and Waku let a new prover subscribe to meter traffic without requiring publishers to know that prover exists.
+Publishers and provers choose their own combination of paths. A publisher can use all of them simultaneously. There is no designated inbox that every reading has to pass through.
 
 ```text
-                     +--> HTTPS endpoint ---------> known prover
-publisher / gateway -+--> Streamr action stream --> subscribers
-                     +--> Waku action topic ------> subscribers
+                    +--> HTTPS ------------------> known prover
+                    |
+signed payload -----+--> Streamr stream ---------> subscribers
+                    |
+                    +--> Waku topic -------------> subscribers
+                    |
+                    +--> optional archives ------> readers and auditors
 ```
 
-Delivery needs at least one reachable path in common. Streamr peers need the same stream and appropriate permissions. Waku peers need compatible routing and a shared action topic. A managed gateway can use its own configured paths if its central publisher goes offline. Routes that share a gateway or upstream connection can still fail together.
+HTTPS is useful when a publisher knows a prover’s address. Streamr and Waku let independent provers subscribe without a separate arrangement with each publisher. Delivery requires at least one reachable path in common. Participants must agree on stream or topic, access permissions and envelope encoding. Paths sharing one gateway or uplink can still fail together.
 
-Publishers retain pending actions and periodically resend them until the finalized nonce on their chosen Rollup covers them. An HTTP acknowledgement alone is insufficient to retire a reading. A prover can receive several copies or see nonce 43 before 42. It can keep 43 while waiting for 42 from a rebroadcast, a peer or an archive. Each nonce can advance that meter’s account once on a branch. A gap in one meter’s sequence leaves other meters free to advance.
+A publisher can keep the highest valid reading for each meter and rebroadcast it periodically. Once the finalized account on a chosen Rollup reaches the reading’s rounded value, the publisher can stop resending it for that branch. A newer signed total can replace an outstanding reading because it already covers the earlier energy. A publisher following several branches tracks confirmation separately for each.
 
 ## Archival and recovery
 
-Ethereum stores the accepted total and nonce. Recovering a particular signed reading requires someone to retain its bytes. Clients can keep private copies, publish to **Arweave**, pin to **IPFS**, write to **EthStorage** or upload to **Ethereum Swarm (EthSwarm)**. Each client chooses its own combination and can write to several destinations while publishing to provers. An archive outage need not delay a commitment.
+**Delivery, settlement and preservation serve different purposes.** A prover can discard a superseded reading for batching. An auditor may need that same reading years later. Ethereum makes the settled account available to contracts, but the account alone cannot reproduce a signature, an intermediate observation or the time at which energy flowed.
 
-For a copy to help another prover, that prover must be able to find it. A useful archive indexes batches by meter ID and nonce range and preserves the original bytes. A recipient can then recover a missing action and check its signature. An auditor examining an old commitment also needs the branch, batch boundaries and key used at the time, particularly after key rotation. A content identifier helps check retrieved bytes. Continued access still depends on retention, such as someone maintaining an IPFS pin. [IPFS persistence](https://docs.ipfs.tech/concepts/persistence/)
+Clients choose what to retain and where. They can keep private copies, publish to **Arweave**, pin to **IPFS**, write to **EthStorage** or upload to **Ethereum Swarm (EthSwarm)**. Several archives can operate independently and in parallel. No particular archive has to acknowledge a reading before it can settle.
 
-A Rollup proof covers the change in account state. It contains no archive index or commitment to each individual action. Applications that need exact mWh histories should arrange their own retention and decide who may see the underlying consumption data. Applications interested in the settled totals can read them directly. [Rollup state](state-evaluation-rollup.md)
+An archive should preserve the original signed bytes, the signing key and enough context to establish the key’s association with a M3ter on the relevant branch. Two identical accounts may have been observed at different times. Record observation times separately from the evidence signed by the meter. Content identifiers help verify retrieved bytes. Continued access also requires retention, such as maintaining an [IPFS pin](https://docs.ipfs.tech/concepts/persistence/).
+
+<details>
+<summary>Recovering a meter after a reboot</summary>
+
+A prover can rebuild its working view from Ethereum and rebroadcast evidence. A meter may have measured energy that nobody else has seen. It should persist its full lifetime account across restarts.
+
+For example, a device may have reached 1,000 kWh while Ethereum shows 980 kWh. Restarting from the settled account would lose 20 kWh from the device’s running total. The onchain value gives a lower bound.
+
+One optional recovery exchange uses the device’s own signature to authenticate a saved reading.
+
+```text
+meter  -- signed zero account + optional public key --> gateway
+meter  <-- highest retained signed account ------------ gateway
+                 verify locally, then persist
+```
+
+In this exchange, a signed zero requests recovery and cannot advance the Rollup. The gateway checks the active key and returns the original nonzero payload only if its signature verifies and its account is at least the settled value. The meter verifies the response with its own provisioned key, rejects a rollback below any surviving local account and persists the value before resuming measurement.
+
+When all local state is lost, the device cannot tell from a signature alone whether a newer account exists. An older valid reply can still cause undercounting. Silence gives no authority to reset the account.
+
+</details>
